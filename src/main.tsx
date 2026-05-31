@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 import App from "@/App";
 import { applyAppearanceImmediate } from "@/lib/appearance";
+import { ToastProvider } from "@/contexts/ToastContext";
 import { LocaleProvider } from "@/stores/locale";
 import { LockProvider } from "@/stores/lock";
 import "@/index.css";
@@ -56,9 +57,11 @@ document.addEventListener("click", (e) => {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <LocaleProvider>
-      <LockProvider>
-        <App />
-      </LockProvider>
+      <ToastProvider>
+        <LockProvider>
+          <App />
+        </LockProvider>
+      </ToastProvider>
     </LocaleProvider>
   </React.StrictMode>,
 );

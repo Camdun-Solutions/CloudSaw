@@ -552,6 +552,9 @@ fn security_with_no_key_no_ai_code_path_makes_a_network_call() {
         // PR #74 — multi-provider model. Empty `provider_id` is the
         // legacy single-provider shape the no-key gate also rejects.
         provider_id: String::new(),
+        // PR #85 — `finding_id` is a persistence-only key; empty
+        // here is fine for this no-key-rejection assertion.
+        finding_id: String::new(),
         model: "claude-haiku-4-5-20251001".into(),
         system_prompt: "x".into(),
         user_message: "x".into(),

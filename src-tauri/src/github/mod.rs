@@ -70,9 +70,28 @@ pub fn error_report_repo() -> RepoSelection {
 // --- Settings surface ----------------------------------------------------
 
 pub fn get_settings() -> Result<GithubSettings, GithubError> {
+    // PR #85 — read the stored token (if any) and surface only its
+    // last 4 characters so the Settings UI can render an
+    // unambiguous "saved token ends in …" affordance. The full
+    // value never crosses IPC; the Zeroizing wrapper from `pat::get`
+    // is dropped at the end of this function.
+    let last4 = pat::get()?.map(|tok| {
+        let raw: &str = tok.as_str();
+        let trimmed = raw.trim();
+        let count = trimmed.chars().count();
+        if count <= 4 {
+            trimmed.to_string()
+        } else {
+            trimmed
+                .chars()
+                .skip(count.saturating_sub(4))
+                .collect::<String>()
+        }
+    });
     Ok(GithubSettings {
         token: TokenStatus {
-            configured: pat::get()?.is_some(),
+            configured: last4.is_some(),
+            last4,
         },
         findings_repo: storage::get_findings_repo()?,
         error_report_repo: error_report_repo(),
@@ -132,6 +151,7 @@ pub fn prepare_error_report(
         title,
         body,
         labels: vec!["bug".to_string(), "from-app".to_string()],
+        assignees: Vec::new(),
         bundle,
     })
 }
@@ -146,6 +166,7 @@ pub fn submit_error_report(preview: &IssuePreview) -> Result<IssueCreated, Githu
         &preview.title,
         &preview.body,
         &preview.labels,
+        &preview.assignees,
     )?;
     eventlog::record_event(
         EventInput::new(
@@ -307,8 +328,18 @@ pub fn prepare_finding_ticket(
         title,
         body,
         labels,
+        assignees: Vec::new(),
         bundle,
     })
+}
+
+/// PR #85 — List assignable users for the repo. Surfaces them to
+/// the UI's assignee dropdown. Empty vec when the user hasn't
+/// configured a token (the route panel will hide the dropdown
+/// entirely in that case).
+pub fn list_assignees(repo: &RepoSelection) -> Result<Vec<String>, GithubError> {
+    storage::validate_repo(repo)?;
+    client::list_assignees(repo)
 }
 
 /// Submit a finding ticket. Refuses to file if the finding already has
@@ -328,6 +359,7 @@ pub fn submit_finding_ticket(
         &preview.title,
         &preview.body,
         &preview.labels,
+        &preview.assignees,
     )?;
     let ticket = storage::upsert_finding_ticket(
         finding_id,

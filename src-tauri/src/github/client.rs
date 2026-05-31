@@ -38,6 +38,11 @@ pub struct IssuePayload<'a> {
     pub title: &'a str,
     pub body: &'a str,
     pub labels: &'a [String],
+    /// PR #85 — Skip serializing when empty so we don't send a
+    /// pointless `"assignees": []` for the common case. GitHub
+    /// treats omitted-and-empty identically.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    pub assignees: &'a [String],
 }
 
 /// Production HTTPS transport.
@@ -122,9 +127,18 @@ pub fn create_issue(
     title: &str,
     body: &str,
     labels: &[String],
+    assignees: &[String],
 ) -> Result<IssueCreated, GithubError> {
     let token = pat::get()?.ok_or(GithubError::NoToken)?;
-    create_issue_with(&ReqwestTransport, repo, &token, title, body, labels)
+    create_issue_with(
+        &ReqwestTransport,
+        repo,
+        &token,
+        title,
+        body,
+        labels,
+        assignees,
+    )
 }
 
 /// Test seam — accepts an injected transport. Production callers use
@@ -136,13 +150,64 @@ pub fn create_issue_with(
     title: &str,
     body: &str,
     labels: &[String],
+    assignees: &[String],
 ) -> Result<IssueCreated, GithubError> {
     let payload = IssuePayload {
         title,
         body,
         labels,
+        assignees,
     };
     transport.post_issue(repo, token, &payload)
+}
+
+/// PR #85 — List the GitHub users assignable to issues in this repo.
+/// Calls `GET /repos/{owner}/{name}/assignees` and returns the user
+/// `login` field for each. Requires the PAT to carry at least the
+/// "Metadata: Read" fine-grained scope (or any `repo` classic scope);
+/// 403 / 401 collapse into typed errors via the same mapping the
+/// issue-creation path uses.
+pub fn list_assignees(repo: &RepoSelection) -> Result<Vec<String>, GithubError> {
+    let token = pat::get()?.ok_or(GithubError::NoToken)?;
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .user_agent(concat!("CloudSaw/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|_| GithubError::Network)?;
+
+    let url = format!(
+        "{base}/repos/{owner}/{name}/assignees?per_page=100",
+        base = API_BASE,
+        owner = repo.owner,
+        name = repo.name,
+    );
+
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(token.as_str())
+        .send()
+        .map_err(|_| GithubError::Network)?;
+
+    let status = resp.status();
+    if status.is_success() {
+        let users: Vec<AssigneeUser> = resp
+            .json()
+            .map_err(|_| GithubError::Server(status.as_u16()))?;
+        return Ok(users.into_iter().map(|u| u.login).collect());
+    }
+    match status.as_u16() {
+        401 | 403 => Err(GithubError::TokenInvalid),
+        429 => Err(GithubError::RateLimited),
+        other => Err(GithubError::Server(other)),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct AssigneeUser {
+    login: String,
 }
 
 /// Build the prefilled new-issue URL the browser fallback opens. GitHub

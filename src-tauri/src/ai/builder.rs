@@ -95,7 +95,52 @@ pub fn build_preview(
     Ok(AiRequestPreview {
         provider,
         provider_id: provider_id.to_string(),
+        finding_id: finding_id.to_string(),
         model: model.to_string(),
+        system_prompt,
+        user_message,
+        digest,
+        context: ctx,
+        flags,
+        placeholders_used: placeholders,
+    })
+}
+
+/// PR #85 — Build a sample preview without needing a real finding.
+/// Used by the Settings → AI "Sample request" panel so the user can
+/// see verbatim the system prompt / user message / flags / placeholders
+/// that the request layer would transmit when they later trigger an AI
+/// suggestion from a finding panel. The digest is hardcoded to a
+/// representative `iam-user-no-mfa` finding; everything else is
+/// computed from the user's current BusinessContext exactly like a
+/// real prepare_request would.
+pub fn build_sample_preview() -> Result<AiRequestPreview, AiError> {
+    let rule_key = "iam-user-no-mfa";
+    let service = "iam";
+    let category = resource_category_for(rule_key, service);
+    let digest = FindingDigest {
+        rule_key: rule_key.to_string(),
+        service: service.to_string(),
+        severity: "high".to_string(),
+        checked_items: 7,
+        flagged_items: 2,
+        resource_category: category.to_string(),
+    };
+    let ctx = context::read_context()?;
+    let flags = context::flag_fields(&ctx);
+    let placeholders_static = placeholders_for(category);
+    let placeholders: Vec<String> = placeholders_static.iter().map(|s| s.to_string()).collect();
+    let system_prompt = render_system_prompt();
+    let user_message = render_user_message(&digest, &ctx, &placeholders_static);
+    Ok(AiRequestPreview {
+        provider: Provider::Anthropic,
+        provider_id: String::new(),
+        // PR #85 — sample preview is never sent; the empty finding_id
+        // makes that explicit and the send-path persistence guard
+        // (`if !preview.finding_id.is_empty()`) would skip writing
+        // even if it WAS sent somehow.
+        finding_id: String::new(),
+        model: ANTHROPIC_DEFAULT_MODEL.to_string(),
         system_prompt,
         user_message,
         digest,

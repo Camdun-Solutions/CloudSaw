@@ -551,6 +551,7 @@ export default function Findings({ initialTarget }: Props) {
                       openByDefault={
                         g.openByDefault || g.service === targetService
                       }
+                      selectedFindingId={selectedFindingId}
                       onSelectFinding={setSelectedFindingId}
                     />
                   ))
@@ -597,12 +598,14 @@ function ServiceGroup({
   worst,
   items,
   openByDefault,
+  selectedFindingId,
   onSelectFinding,
 }: {
   service: string;
   worst: Severity;
   items: Finding[];
   openByDefault: boolean;
+  selectedFindingId: string | null;
   onSelectFinding: (id: string) => void;
 }) {
   const t = useT();
@@ -704,6 +707,7 @@ function ServiceGroup({
           <FindingRow
             key={f.finding_id}
             finding={f}
+            selected={f.finding_id === selectedFindingId}
             onSelect={() => onSelectFinding(f.finding_id)}
           />
         ))}
@@ -714,17 +718,29 @@ function ServiceGroup({
 
 function FindingRow({
   finding,
+  selected,
   onSelect,
 }: {
   finding: Finding;
+  selected: boolean;
   onSelect: () => void;
 }) {
   const t = useT();
   const borderClass = severityBorder(finding.severity, finding.status);
+  // PR #85 — When the drawer is open for this row, paint it with
+  // the same surface the row uses on hover so the user can see at a
+  // glance which finding the drawer is showing. The non-modal
+  // drawer pattern means the list stays clickable behind the
+  // drawer, so without this it's easy to lose track of which row
+  // sourced the panel content.
+  const rowBg = selected
+    ? "bg-saw-grey-50 dark:bg-saw-grey-800"
+    : "bg-saw-white dark:bg-saw-grey-dark";
   return (
     <li
-      className={`border-l-4 ${borderClass} bg-saw-white dark:bg-saw-grey-dark`}
+      className={`border-l-4 ${borderClass} ${rowBg}`}
       data-testid="finding-row"
+      aria-selected={selected}
     >
       <button
         type="button"

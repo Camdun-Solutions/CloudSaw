@@ -718,6 +718,18 @@ pub fn github_browser_fallback_for_finding(
     Ok(github::browser_fallback_for_finding_ticket(&preview))
 }
 
+/// PR #85 — List the GitHub usernames assignable to issues on the
+/// repo. The Submission Preview Modal renders these as a dropdown so
+/// the user can pre-fill the new issue's `assignees`. Returns an
+/// empty vec if no PAT is configured (the UI hides the dropdown).
+#[tauri::command]
+pub async fn github_list_assignees(repo: RepoSelection) -> Result<Vec<String>, AppError> {
+    tokio::task::spawn_blocking(move || github::list_assignees(&repo))
+        .await
+        .map_err(|e| AppError::Internal(format!("github_list_assignees spawn: {e}")))?
+        .map_err(AppError::from)
+}
+
 #[tauri::command]
 pub fn github_get_finding_ticket(finding_id: String) -> Result<Option<FindingTicket>, AppError> {
     github::get_finding_ticket(&finding_id).map_err(AppError::from)
@@ -826,6 +838,32 @@ pub async fn ai_send_request(preview: AiRequestPreview) -> Result<AiSuggestion, 
         .await
         .map_err(|e| AppError::Internal(format!("ai_send spawn: {e}")))?
         .map_err(AppError::from)
+}
+
+/// PR #85 — Build a sample AI request preview (no finding needed).
+/// Powers the Settings → AI "Sample request" panel so the user can
+/// audit the static system prompt + the deterministic user-message
+/// template + the identifying-field flags without having to trigger
+/// a real suggestion from a finding panel.
+#[tauri::command]
+pub fn ai_get_sample_request() -> Result<AiRequestPreview, AppError> {
+    ai::builder::build_sample_preview().map_err(AppError::from)
+}
+
+/// PR #85 — Read the persisted AI suggestion for a finding, if any.
+/// Returns `None` when no suggestion has been generated. The
+/// FindingDetailPanel calls this on mount so the answer the user got
+/// last session re-appears in the panel.
+#[tauri::command]
+pub fn ai_get_suggestion(finding_id: String) -> Result<Option<AiSuggestion>, AppError> {
+    ai::get_suggestion(&finding_id).map_err(AppError::from)
+}
+
+/// PR #85 — Drop the persisted AI suggestion for a finding. Used by
+/// the "Clear recommendation" button.
+#[tauri::command]
+pub fn ai_clear_suggestion(finding_id: String) -> Result<(), AppError> {
+    ai::clear_suggestion(&finding_id).map_err(AppError::from)
 }
 
 // --- Onboarding wizard (Contract 14) ------------------------------------

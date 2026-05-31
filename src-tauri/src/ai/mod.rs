@@ -30,6 +30,7 @@ pub mod context;
 pub mod error;
 pub mod key;
 pub mod providers;
+pub mod storage;
 pub mod types;
 
 pub use error::AiError;
@@ -284,6 +285,12 @@ pub fn prepare_request(finding_id: &str) -> Result<AiRequestPreview, AiError> {
 
 /// Send the previously-built preview. Records an event-log row noting
 /// that a request occurred (NOT the content — Contract 13 §Constraints).
+///
+/// PR #85 — On success, the suggestion is also persisted to
+/// `ai_suggestions` keyed by `finding_id` so the user's view of the
+/// finding restores the same answer after navigating away. Persistence
+/// failures don't abort the call (the user already got their answer
+/// in-memory); they log via the event log as a non-fatal note.
 pub fn send_request(preview: AiRequestPreview) -> Result<AiSuggestion, AiError> {
     // Defense in depth: the IPC bridge re-checks the gate here so a
     // direct IPC caller that skipped `prepare_request` can't smuggle
@@ -299,6 +306,19 @@ pub fn send_request(preview: AiRequestPreview) -> Result<AiSuggestion, AiError> 
         return Err(AiError::NoProviderKey);
     }
     let suggestion = client::send_with_provider_key(&preview)?;
+    // PR #85 — persist the suggestion under the originating finding.
+    // Best-effort: a DB write failure shouldn't lose the suggestion
+    // the user just paid tokens for. The legacy `preview.finding_id`
+    // may be empty for callers built before PR #85 (the field has
+    // `#[serde(default)]`); skip persistence in that case.
+    if !preview.finding_id.is_empty() {
+        if let Err(e) = storage::upsert(&preview.finding_id, &suggestion) {
+            eprintln!(
+                "ai::send_request: failed to persist suggestion ({}); user sees in-memory only",
+                e
+            );
+        }
+    }
     eventlog::record_event(EventInput::new(
         EventKind::SettingsChanged,
         format!(
@@ -308,6 +328,25 @@ pub fn send_request(preview: AiRequestPreview) -> Result<AiSuggestion, AiError> 
         ),
     ));
     Ok(suggestion)
+}
+
+/// PR #85 — Read the persisted AI suggestion for a finding, if any.
+/// Used by the FindingDetailPanel to restore the user's last answer
+/// when they reopen the drawer.
+pub fn get_suggestion(finding_id: &str) -> Result<Option<AiSuggestion>, AiError> {
+    storage::get(finding_id)
+}
+
+/// PR #85 — Drop the persisted AI suggestion for a finding. Used by
+/// the "Clear recommendation" button. Records an event-log row so the
+/// audit trail mirrors the lifecycle of the suggestion.
+pub fn clear_suggestion(finding_id: &str) -> Result<(), AiError> {
+    storage::clear(finding_id)?;
+    eventlog::record_event(EventInput::new(
+        EventKind::SettingsChanged,
+        "AI suggestion cleared for finding.",
+    ));
+    Ok(())
 }
 
 #[cfg(test)]

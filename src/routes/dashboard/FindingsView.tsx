@@ -415,7 +415,11 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
     setError(null);
     setErrorCode(null);
     setTicket(null);
-    setAiSuggestion(null);
+    // PR #85 — don't clear the AI suggestion synchronously on
+    // load; the persisted value coming back from `aiGetSuggestion`
+    // below will populate it. Clearing first would flash the
+    // "request a suggestion" CTA between load and the IPC return
+    // even when the user already has a persisted answer.
     setAiError(null);
     try {
       const d = await ipc.findingsGet(findingId);
@@ -426,18 +430,24 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
       // those don't throw, so we surface them as their respective empty
       // states below.
       const ruleKey = d.finding.rule_key;
-      const [art, map, t2, gh, ai] = await Promise.all([
+      const [art, map, t2, gh, ai, persistedAi] = await Promise.all([
         ipc.kbGetArticle(ruleKey),
         ipc.kbGetControlMappings(ruleKey),
         ipc.githubGetFindingTicket(findingId),
         ipc.githubGetSettings(),
         ipc.aiGetSettings(),
+        ipc.aiGetSuggestion(findingId),
       ]);
       setArticle(art);
       setMapping(map);
       setTicket(t2);
       setGithub(gh);
       setAiSettings(ai);
+      // PR #85 — restore the persisted suggestion (if any). When
+      // the user opens this finding again the AI answer they got
+      // last session is right there in the panel — no need to
+      // regenerate, no extra tokens spent.
+      setAiSuggestion(persistedAi);
     } catch (err) {
       setError(formatError(err));
       setErrorCode(
@@ -489,6 +499,21 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
       setAiError(formatError(err));
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  // PR #85 — Drop the persisted suggestion for this finding (the
+  // "Clear recommendation" button). The Regenerate button just
+  // re-runs `requestAiSuggestion`, which on success overwrites the
+  // stored row.
+  async function clearAiSuggestion() {
+    if (!findingId) return;
+    try {
+      await ipc.aiClearSuggestion(findingId);
+      setAiSuggestion(null);
+      setAiError(null);
+    } catch (err) {
+      setAiError(formatError(err));
     }
   }
 
@@ -630,6 +655,7 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
           aiError={aiError}
           busy={aiBusy}
           onRequest={() => void requestAiSuggestion()}
+          onClear={() => void clearAiSuggestion()}
         />
       </div>
       <AiQuickSetupModal
@@ -691,39 +717,67 @@ function AiSuggestionBlock({
   aiError,
   busy,
   onRequest,
+  onClear,
 }: {
   settings: AiSettingsT | null;
   suggestion: AiSuggestion | null;
   aiError: string | null;
   busy: boolean;
   onRequest: () => void;
+  onClear: () => void;
 }) {
   const t = useT();
   const ready = !!settings?.key_connected;
-  const ctaLabel = ready
-    ? t("ai.suggestion.cta")
-    : t("ai.suggestion.cta_setup");
+  // PR #85 — CTA label depends on three states: not configured →
+  // "Connect AI provider…"; configured but no suggestion → "AI
+  // suggestion…"; suggestion present → "Regenerate" (re-running the
+  // same flow overwrites the persisted row in `ai_suggestions`).
+  const ctaLabel = !ready
+    ? t("ai.suggestion.cta_setup")
+    : suggestion
+      ? t("ai.suggestion.regenerate")
+      : t("ai.suggestion.cta");
 
   return (
     <div
-      className="mt-5 rounded-card border border-dashed border-saw-grey-300 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
+      // PR #84 follow-up — `min-w-0` lets long children (provider
+      // error pill, long suggestion markdown) shrink to fit the
+      // flex parent instead of forcing the panel to overflow.
+      // `overflow-hidden` clips anything that still tries to escape
+      // (defense in depth around the break-words rule on the pill).
+      className="mt-5 min-w-0 overflow-hidden rounded-card border border-dashed border-saw-grey-300 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
       data-testid="ai-suggestion-block"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <span className="rounded-full bg-saw-grey-200 dark:bg-saw-grey-700 px-2 py-0.5 text-xs font-medium text-saw-grey-800 dark:text-saw-beige">
             {t("ai.suggestion.label")}
           </span>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onRequest}
-          disabled={busy}
-          data-testid="ai-suggestion-cta"
-        >
-          {ctaLabel}
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* PR #85 — Clear renders next to Regenerate when a
+              suggestion is persisted. Hidden in the no-suggestion
+              state to avoid cluttering the first-use surface. */}
+          {suggestion && !busy ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClear}
+              data-testid="ai-suggestion-clear"
+            >
+              {t("ai.suggestion.clear")}
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onRequest}
+            disabled={busy}
+            data-testid="ai-suggestion-cta"
+          >
+            {ctaLabel}
+          </Button>
+        </div>
       </div>
 
       {busy ? (
@@ -741,9 +795,15 @@ function AiSuggestionBlock({
       ) : null}
 
       {aiError ? (
+        // PR #84 follow-up — long provider error messages (Anthropic
+        // and OpenAI both return multi-sentence strings on quota
+        // failures) used to overflow the panel because the pill had
+        // no width constraint and no word-break. `break-words` +
+        // `whitespace-pre-wrap` + `max-w-full` keep the text inside
+        // the panel regardless of length.
         <p
           role="alert"
-          className="mt-3 rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+          className="mt-3 max-w-full rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red break-words whitespace-pre-wrap"
           data-testid="ai-suggestion-error"
         >
           {aiError}
@@ -804,6 +864,7 @@ function AiQuickSetupModal({
   const [providerType, setProviderType] = useState<AiProvider>("anthropic");
   const [nickname, setNickname] = useState("");
   const [keyInput, setKeyInput] = useState("");
+  const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -812,6 +873,7 @@ function AiQuickSetupModal({
       setProviderType("anthropic");
       setNickname("");
       setKeyInput("");
+      setShowKey(false);
       setBusy(false);
       setErr(null);
     }
@@ -824,13 +886,19 @@ function AiQuickSetupModal({
       setErr(t("ai.providers.error.no_nickname"));
       return;
     }
-    if (!keyInput.trim()) {
+    const trimmedKey = keyInput.trim();
+    if (!trimmedKey) {
       setErr(t("ai.providers.error.no_key"));
       return;
     }
     setBusy(true);
     try {
-      await ipc.aiAddProvider(providerType, trimmedNick, keyInput);
+      // PR #84 follow-up — trim the key. Pasting from a docs page
+      // often picks up a trailing space or newline that breaks
+      // every subsequent call with a misleading "invalid key" from
+      // the provider. The user was hitting this; trimming at the
+      // boundary makes the stored key unambiguous.
+      await ipc.aiAddProvider(providerType, trimmedNick, trimmedKey);
       setKeyInput("");
       onSaved();
     } catch (e) {
@@ -875,15 +943,31 @@ function AiQuickSetupModal({
         </label>
         <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-beige">
           <span>{t("ai.key.label")}</span>
-          <input
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            placeholder={t(`ai.key.placeholder_${providerType}`)}
-            autoComplete="off"
-            className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
-            data-testid="ai-quick-setup-key"
-          />
+          {/* PR #84 follow-up — show-key toggle. Paste-from-docs
+              frequently produces invisible whitespace or a wrong
+              chunk; the user needs to be able to confirm the key
+              they pasted is what they think it is. Toggle flips
+              the input between password (masked) and text (visible). */}
+          <div className="relative">
+            <input
+              type={showKey ? "text" : "password"}
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              placeholder={t(`ai.key.placeholder_${providerType}`)}
+              autoComplete="off"
+              className="w-full rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 pr-20 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
+              data-testid="ai-quick-setup-key"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((v) => !v)}
+              aria-pressed={showKey}
+              className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-saw-grey-700 dark:text-saw-grey-300 hover:text-saw-grey-900 dark:hover:text-saw-beige focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-saw-orange rounded-r-card"
+              data-testid="ai-quick-setup-show-key"
+            >
+              {showKey ? t("ai.key.hide") : t("ai.key.show")}
+            </button>
+          </div>
           <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
             {t("ai.key.hint")}
           </span>

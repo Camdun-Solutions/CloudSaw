@@ -6,13 +6,13 @@
 // user action. The browser fallback is always available as a
 // per-report choice — including when a token is configured.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import Button from "./Button";
 import Modal from "./Modal";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
-import type { BrowserSubmission, IssueCreated, IssuePreview } from "@/lib/ipc";
+import { ipc, type BrowserSubmission, type IssueCreated, type IssuePreview } from "@/lib/ipc";
 
 type Props = {
   preview: IssuePreview | null;
@@ -41,15 +41,64 @@ export default function SubmissionPreviewModal({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [created, setCreated] = useState<IssueCreated | null>(null);
+  // PR #85 — assignee selection state. Loaded from GitHub on modal
+  // open via `ipc.githubListAssignees`; `null` means we haven't
+  // fetched yet (or the repo doesn't yield assignees), in which case
+  // the dropdown is hidden. `selectedAssignee` is the username the
+  // user picked, or empty for "no assignee".
+  const [assignees, setAssignees] = useState<string[] | null>(null);
+  const [assigneeError, setAssigneeError] = useState<string | null>(null);
+  const [selectedAssignee, setSelectedAssignee] = useState<string>("");
+
+  // Fetch the assignable users for this repo when the modal opens.
+  // The PAT must already be configured for the API call to succeed;
+  // the permission requirement is "Metadata: Read" (or any classic
+  // `repo` scope). Errors surface inline next to the dropdown.
+  useEffect(() => {
+    if (!preview) return;
+    if (!tokenConfigured) {
+      setAssignees(null);
+      return;
+    }
+    let cancelled = false;
+    setAssigneeError(null);
+    setSelectedAssignee("");
+    ipc.githubListAssignees(preview.repo)
+      .then((list) => {
+        if (cancelled) return;
+        setAssignees(list);
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setAssigneeError(formatError(e));
+        setAssignees([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preview, tokenConfigured, formatError]);
 
   if (!preview) return null;
+
+  // PR #85 — Inject the user's assignee pick into the preview the
+  // submit handler receives. Mutating `preview` would break the
+  // "what the user reviewed IS what gets sent" contract because the
+  // user-visible body is `preview.body` not `previewWithAssignees`;
+  // here the only thing we mutate is `assignees`, which the user
+  // explicitly selected via the dropdown — so the contract holds.
+  function previewWithAssignees(): IssuePreview {
+    if (!preview) throw new Error("preview is null");
+    return selectedAssignee
+      ? { ...preview, assignees: [selectedAssignee] }
+      : preview;
+  }
 
   async function submitApi() {
     if (!preview) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await onSubmitApi(preview);
+      const r = await onSubmitApi(previewWithAssignees());
       setCreated(r as IssueCreated);
     } catch (e) {
       setErr(formatError(e));
@@ -61,7 +110,7 @@ export default function SubmissionPreviewModal({
   async function openInBrowser() {
     if (!preview) return;
     try {
-      const r = await onBrowserFallback(preview);
+      const r = await onBrowserFallback(previewWithAssignees());
       window.open(r.url, "_blank", "noopener,noreferrer");
       // Also copy the body to the clipboard so the user can paste it
       // into the prefilled new-issue form even if the URL was truncated
@@ -164,6 +213,38 @@ export default function SubmissionPreviewModal({
             ))}
           </div>
         </div>
+        {/* PR #85 — Assignee dropdown. Only renders when a token is
+            configured AND the API returned a non-empty user list.
+            The user can leave it on "no assignee" (the default,
+            empty string) to file unassigned. */}
+        {tokenConfigured && assignees && assignees.length > 0 ? (
+          <div>
+            <label className="font-medium text-saw-grey-900 dark:text-saw-beige">
+              {t("submitpreview.assignee")}
+            </label>
+            <select
+              value={selectedAssignee}
+              onChange={(e) => setSelectedAssignee(e.target.value)}
+              className="mt-1 block w-full rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+              data-testid="submitpreview-assignee"
+            >
+              <option value="">{t("submitpreview.assignee_none")}</option>
+              {assignees.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {assigneeError ? (
+          <p
+            className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-grey-700 dark:text-saw-beige"
+            data-testid="submitpreview-assignee-error"
+          >
+            {t("submitpreview.assignee_unavailable").replace("{message}", assigneeError)}
+          </p>
+        ) : null}
         <div>
           <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
             {t("submitpreview.issue_body")}
