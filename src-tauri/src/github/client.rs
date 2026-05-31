@@ -90,26 +90,32 @@ impl Transport for ReqwestTransport {
             });
         }
 
-        match status.as_u16() {
-            401 | 403 => {
-                // GitHub uses 403 for both rate-limit and permission
-                // denial. Inspect headers to disambiguate.
-                let is_rate_limit = resp
-                    .headers()
-                    .get("x-ratelimit-remaining")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .map(|n| n == 0)
-                    .unwrap_or(false);
-                if is_rate_limit {
-                    Err(GithubError::RateLimited)
-                } else {
-                    Err(GithubError::TokenInvalid)
-                }
-            }
-            429 => Err(GithubError::RateLimited),
-            other => Err(GithubError::Server(other)),
-        }
+        // PR #87 — read the body so the UI sees GitHub's actual
+        // error message ("Validation Failed: assignee user not
+        // found", "Resource not accessible by personal access
+        // token", "Issues are disabled for this repo", …) instead
+        // of the catch-all "unexpected error" string. We still keep
+        // the rate-limit / token-invalid status mappings as the
+        // highest-priority signal so a malformed body doesn't lose
+        // the existing UX (Settings deep link on TokenInvalid, etc.)
+        // but we ENRICH them with the literal text when available.
+        let status_code = status.as_u16();
+        // Look at headers BEFORE consuming the response body — the
+        // x-ratelimit-remaining header is on the response, and
+        // consuming the body via `bytes()` drops it.
+        let is_rate_limit = resp
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(|n| n == 0)
+            .unwrap_or(false);
+        let body_bytes = resp.bytes().map(|b| b.to_vec()).unwrap_or_default();
+        Err(map_github_error_response(
+            status_code,
+            is_rate_limit,
+            body_bytes,
+        ))
     }
 }
 
@@ -198,16 +204,105 @@ pub fn list_assignees(repo: &RepoSelection) -> Result<Vec<String>, GithubError> 
             .map_err(|_| GithubError::Server(status.as_u16()))?;
         return Ok(users.into_iter().map(|u| u.login).collect());
     }
-    match status.as_u16() {
-        401 | 403 => Err(GithubError::TokenInvalid),
-        429 => Err(GithubError::RateLimited),
-        other => Err(GithubError::Server(other)),
-    }
+    let status_code = status.as_u16();
+    let body_bytes = resp.bytes().map(|b| b.to_vec()).unwrap_or_default();
+    // No rate-limit-via-403 detection here — listing assignees is
+    // either authorized or not. Pass through with body-reading so
+    // permission errors surface verbatim.
+    Err(map_github_error_response(status_code, false, body_bytes))
 }
 
 #[derive(serde::Deserialize)]
 struct AssigneeUser {
     login: String,
+}
+
+/// PR #87 — Consume a non-2xx GitHub response and surface the
+/// literal `message` field GitHub returned. Falls back to the
+/// status-only mapping (TokenInvalid / RateLimited / Server) when
+/// the body isn't parseable.
+///
+/// The `is_rate_limit_403` flag is the result of inspecting
+/// `x-ratelimit-remaining` BEFORE consuming the body (the header
+/// is on the response, not the bytes). When the status is 403 and
+/// that flag is set, we route to `RateLimited` regardless of body
+/// content — the rate-limit signal is more useful than the generic
+/// "rate limit exceeded" message GitHub returns for it.
+fn map_github_error_response(
+    status: u16,
+    is_rate_limit_403: bool,
+    body_bytes: Vec<u8>,
+) -> GithubError {
+    if status == 403 && is_rate_limit_403 {
+        return GithubError::RateLimited;
+    }
+    if status == 429 {
+        return GithubError::RateLimited;
+    }
+    let body_text = String::from_utf8_lossy(&body_bytes);
+    let message = extract_github_error_message(&body_text);
+    if let Some(message) = message {
+        return GithubError::ProviderError {
+            status,
+            message: cap_message(&message),
+        };
+    }
+    // Body wasn't parseable — fall back to status-only buckets so
+    // the user still gets the best information available.
+    match status {
+        401 | 403 => GithubError::TokenInvalid,
+        _ => GithubError::Server(status),
+    }
+}
+
+/// GitHub error bodies follow `{"message": "...", "errors": [...]}`.
+/// Pull the top-level `message` plus, when present, the per-field
+/// errors so the UI surfaces both ("Validation Failed: Assignees
+/// must contain a valid login (johndoe)" reads much better than the
+/// top-level "Validation Failed" alone).
+fn extract_github_error_message(body: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let top = json
+        .get("message")
+        .and_then(|m| m.as_str())
+        .map(|s| s.to_string());
+    let details: Vec<String> = json
+        .get("errors")
+        .and_then(|e| e.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| {
+                    let code = e.get("code").and_then(|c| c.as_str());
+                    let field = e.get("field").and_then(|c| c.as_str());
+                    let msg = e.get("message").and_then(|c| c.as_str());
+                    match (msg, code, field) {
+                        (Some(m), _, Some(f)) => Some(format!("{f}: {m}")),
+                        (Some(m), _, None) => Some(m.to_string()),
+                        (None, Some(c), Some(f)) => Some(format!("{f}: {c}")),
+                        (None, Some(c), None) => Some(c.to_string()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match (top, details.is_empty()) {
+        (Some(t), true) => Some(t),
+        (Some(t), false) => Some(format!("{t}: {}", details.join(", "))),
+        (None, false) => Some(details.join(", ")),
+        (None, true) => None,
+    }
+}
+
+fn cap_message(s: &str) -> String {
+    const MAX: usize = 600;
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= MAX {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(MAX).collect();
+    out.push('…');
+    out
 }
 
 /// Build the prefilled new-issue URL the browser fallback opens. GitHub
@@ -291,5 +386,65 @@ mod tests {
         assert!(!url.to_lowercase().contains("authorization"));
         assert!(!url.contains("ghp_"));
         assert!(!url.contains("github_pat_"));
+    }
+
+    #[test]
+    fn map_github_error_extracts_top_message_and_field_errors() {
+        let body = br#"{"message":"Validation Failed","errors":[{"resource":"Issue","code":"invalid","field":"assignees","message":"Assignees must contain a valid login (foo)"}]}"#;
+        match map_github_error_response(422, false, body.to_vec()) {
+            GithubError::ProviderError { status, message } => {
+                assert_eq!(status, 422);
+                assert!(message.contains("Validation Failed"));
+                assert!(message.contains("assignees"));
+                assert!(message.contains("valid login"));
+            }
+            other => panic!("expected ProviderError, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn map_github_error_top_message_only() {
+        let body = br#"{"message":"Not Found"}"#;
+        match map_github_error_response(404, false, body.to_vec()) {
+            GithubError::ProviderError { status, message } => {
+                assert_eq!(status, 404);
+                assert_eq!(message, "Not Found");
+            }
+            other => panic!("expected ProviderError, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn map_github_error_403_with_rate_limit_header_routes_to_rate_limited() {
+        // 403 + remaining=0 → rate-limited regardless of body content.
+        let body = br#"{"message":"API rate limit exceeded"}"#;
+        assert!(matches!(
+            map_github_error_response(403, true, body.to_vec()),
+            GithubError::RateLimited
+        ));
+    }
+
+    #[test]
+    fn map_github_error_403_permission_falls_back_to_token_invalid_when_body_empty() {
+        assert!(matches!(
+            map_github_error_response(403, false, vec![]),
+            GithubError::TokenInvalid
+        ));
+    }
+
+    #[test]
+    fn map_github_error_429_routes_to_rate_limited() {
+        assert!(matches!(
+            map_github_error_response(429, false, vec![]),
+            GithubError::RateLimited
+        ));
+    }
+
+    #[test]
+    fn cap_message_truncates_with_ellipsis() {
+        let long = "x".repeat(700);
+        let capped = cap_message(&long);
+        assert!(capped.chars().count() <= 601);
+        assert!(capped.ends_with('…'));
     }
 }

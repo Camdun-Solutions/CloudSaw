@@ -26,6 +26,16 @@ const config: Config = {
           // backgrounds; passes ratio 4.5:1 for the border-only
           // use case.
           green: "#22A06B",
+          // PR #87 — Severity colors for Low + Informational so
+          // those tiers stop looking interchangeable with each
+          // other and with the grey "neutral" surface. `yellow`
+          // sits between saw-gold (medium) and saw-grey (other
+          // greys) — distinct enough to read as its own band on
+          // the chart. `navy` is a deep, saturated blue so
+          // Informational reads as "secondary information" without
+          // collapsing to chrome-grey.
+          yellow: "#E2C200",
+          navy: "#1F4E8A",
           black: "#0A0B0D",
           white: "#FFFFFF",
           // PR #57: dark-mode palette. Per user spec: dark grey,

@@ -45,11 +45,15 @@ import {
   maskAccountId,
   SEVERITY_ORDER,
   type Account,
+  type AiSettings as AiSettingsT,
   type Finding,
+  type GithubSettings,
+  type ProviderRecord,
   type ScanRecord,
   type ScanSeverityHistory,
   type Severity,
 } from "@/lib/ipc";
+import { AiQuickSetupModal } from "@/routes/dashboard/FindingsView";
 import {
   SCAN_FINISHED_EVENT,
   useScanModal,
@@ -77,8 +81,18 @@ type Props = {
 // PR #86 — Scan history table replaces the 5-row recent activity
 // card; bumped to 20 so the table actually shows history rather than
 // just the last handful of runs.
-const SCAN_HISTORY_LIMIT = 20;
+// PR #87 — bumped again to 200 so the new pagination controls have
+// something to page through. 200 is a generous ceiling for a
+// single account's lifetime scan history.
+const SCAN_HISTORY_LIMIT = 200;
 const TOP_FINDINGS_LIMIT = 5;
+
+// PR #87 — Page-size choices for the scan history table.
+// Pagination controls appear when the visible row count exceeds the
+// smallest option (10), so a brand-new install with two scans never
+// sees the chrome.
+const SCAN_HISTORY_PAGE_SIZES = [10, 25, 50] as const;
+type ScanHistoryPageSize = (typeof SCAN_HISTORY_PAGE_SIZES)[number];
 
 // PR #86 — Findings-over-time chart fetches up to this many scans
 // per account. Caller can narrow further via the time-period filter
@@ -314,14 +328,18 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
               />
             </div>
 
-            {/* PR #71: Top findings renders below the trend chart so
-                the user can drill from "what changed" to "what's
-                broken right now". */}
-            <div className="mt-6">
+            {/* PR #71 + PR #87 — Top findings on the left, Account
+                Info on the right. Stacks to one column under lg. */}
+            <div className="mt-6 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
               <TopFindingsCard
                 findings={topFindings}
                 latestScan={latestScan}
                 onOpenFinding={onOpenFinding}
+              />
+              <AccountInfoCard
+                accounts={accounts ?? []}
+                onAccountsChanged={() => void reload()}
+                onOpenSettings={onOpenSettings}
               />
             </div>
 
@@ -373,6 +391,22 @@ function FindingsTrendChart({
 }) {
   const t = useT();
 
+  // PR #87 — Series visibility filter. Defaults from spec: High,
+  // Medium, Remediated visible; Low + Informational hidden. The
+  // legend inside `<LineChart>` is the toggle UI; clicking a
+  // series chip flips its membership in this set.
+  const [hiddenSeriesIds, setHiddenSeriesIds] = useState<ReadonlySet<string>>(
+    () => new Set(["low", "informational"]),
+  );
+  const toggleSeries = (id: string) => {
+    setHiddenSeriesIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   // Filter by time range. "all" returns everything in the fetched
   // window. Other windows compute cutoff = now - N days.
   const filtered = useMemo(() => {
@@ -416,13 +450,17 @@ function FindingsTrendChart({
       {
         id: "low",
         label: t("dashboard.chart.series.low"),
-        color: "#8A92A0", // saw-grey-400
+        // PR #87 — saw-yellow (was saw-grey-400) per the cross-app
+        // severity recolor.
+        color: "#E2C200",
         points: filtered.map((h, i) => mkPoint(h, i, h.low)),
       },
       {
         id: "informational",
         label: t("dashboard.chart.series.informational"),
-        color: "#B7BDC7", // saw-grey-300
+        // PR #87 — saw-navy (was saw-grey-300) per the cross-app
+        // severity recolor.
+        color: "#1F4E8A",
         points: filtered.map((h, i) => mkPoint(h, i, h.informational)),
       },
       {
@@ -498,33 +536,19 @@ function FindingsTrendChart({
             {t("dashboard.chart.empty")}
           </p>
         ) : (
-          <>
-            <LineChart
-              series={series}
-              ariaTitle={t("dashboard.chart.aria_title")}
-              xLabel={t("dashboard.chart.x_label")}
-              yLabel={t("dashboard.chart.y_label")}
-              width={780}
-              height={260}
-            />
-            {/* Series legend — pairs the SVG with explicit labels so
-                color is never the only differentiator. */}
-            <ul
-              className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-saw-grey-700 dark:text-saw-grey-300"
-              data-testid="dashboard-trend-legend"
-            >
-              {series.map((s) => (
-                <li key={s.id} className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: s.color }}
-                  />
-                  {s.label}
-                </li>
-              ))}
-            </ul>
-          </>
+          // PR #87 — Single legend lives inside `<LineChart>` (was
+          // duplicated outside). LineChart's legend doubles as the
+          // visibility toggle UI when `onSeriesToggle` is set.
+          <LineChart
+            series={series}
+            ariaTitle={t("dashboard.chart.aria_title")}
+            xLabel={t("dashboard.chart.x_label")}
+            yLabel={t("dashboard.chart.y_label")}
+            width={780}
+            height={260}
+            hiddenSeriesIds={hiddenSeriesIds}
+            onSeriesToggle={toggleSeries}
+          />
         )}
       </div>
     </div>
@@ -550,6 +574,30 @@ function ScanHistoryTable({
   const toast = useToast();
   const { open: openScanModal } = useScanModal();
   const [pendingDelete, setPendingDelete] = useState<ScanRecord | null>(null);
+
+  // PR #87 — Pagination. Page index is 0-based; size is one of the
+  // canonical `SCAN_HISTORY_PAGE_SIZES` choices. Pagination chrome
+  // only renders when the visible row count exceeds the smallest
+  // page-size option (10) so small accounts don't see noise.
+  const [pageSize, setPageSize] = useState<ScanHistoryPageSize>(
+    SCAN_HISTORY_PAGE_SIZES[0],
+  );
+  const [pageIndex, setPageIndex] = useState(0);
+
+  const total = scans?.length ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  // If the user shrinks the page size after navigating deep, the
+  // current page index may exceed the new last page — snap it back
+  // so the user sees data instead of an empty pane.
+  useEffect(() => {
+    if (pageIndex > totalPages - 1) setPageIndex(Math.max(0, totalPages - 1));
+  }, [pageIndex, totalPages]);
+
+  const showPagination = total > SCAN_HISTORY_PAGE_SIZES[0];
+  const start = pageIndex * pageSize;
+  const visible = scans
+    ? scans.slice(start, start + pageSize)
+    : null;
 
   function rerun(scan: ScanRecord) {
     const acct = accounts.find((a) => a.aws_account_id === scan.aws_account_id);
@@ -620,7 +668,7 @@ function ScanHistoryTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-saw-grey-100 dark:divide-saw-grey-800">
-              {scans.map((s) => {
+              {(visible ?? []).map((s) => {
                 const acct = accounts.find(
                   (a) => a.aws_account_id === s.aws_account_id,
                 );
@@ -669,6 +717,96 @@ function ScanHistoryTable({
               })}
             </tbody>
           </table>
+          {showPagination ? (
+            <div
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-saw-grey-700 dark:text-saw-grey-300"
+              data-testid="dashboard-scan-history-pagination"
+            >
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-2">
+                  <span>{t("dashboard.scan_history.page.size_label")}</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(
+                        Number(e.target.value) as ScanHistoryPageSize,
+                      );
+                      setPageIndex(0);
+                    }}
+                    className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-2 py-1 text-xs text-saw-grey-900 dark:text-saw-beige"
+                    data-testid="scan-history-page-size"
+                  >
+                    {SCAN_HISTORY_PAGE_SIZES.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span data-testid="scan-history-range">
+                  {t("dashboard.scan_history.page.range")
+                    .replace("{from}", String(total === 0 ? 0 : start + 1))
+                    .replace(
+                      "{to}",
+                      String(Math.min(start + pageSize, total)),
+                    )
+                    .replace("{total}", String(total))}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800"
+                  disabled={pageIndex === 0}
+                  onClick={() => setPageIndex(0)}
+                  aria-label={t("dashboard.scan_history.page.first_aria")}
+                  data-testid="scan-history-page-first"
+                >
+                  «
+                </button>
+                <button
+                  type="button"
+                  className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800"
+                  disabled={pageIndex === 0}
+                  onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                  aria-label={t("dashboard.scan_history.page.prev_aria")}
+                  data-testid="scan-history-page-prev"
+                >
+                  ‹
+                </button>
+                <span
+                  className="px-2"
+                  data-testid="scan-history-page-indicator"
+                >
+                  {t("dashboard.scan_history.page.indicator")
+                    .replace("{page}", String(pageIndex + 1))
+                    .replace("{total}", String(totalPages))}
+                </span>
+                <button
+                  type="button"
+                  className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800"
+                  disabled={pageIndex >= totalPages - 1}
+                  onClick={() =>
+                    setPageIndex((p) => Math.min(totalPages - 1, p + 1))
+                  }
+                  aria-label={t("dashboard.scan_history.page.next_aria")}
+                  data-testid="scan-history-page-next"
+                >
+                  ›
+                </button>
+                <button
+                  type="button"
+                  className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800"
+                  disabled={pageIndex >= totalPages - 1}
+                  onClick={() => setPageIndex(totalPages - 1)}
+                  aria-label={t("dashboard.scan_history.page.last_aria")}
+                  data-testid="scan-history-page-last"
+                >
+                  »
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
       <DeleteScanConfirmModal
@@ -849,6 +987,19 @@ function TopFindingsCard({
                   <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
                     {f.service}
                   </span>
+                  {/* PR #87 — Description on each row so the user
+                      can prioritize at a glance without opening the
+                      drawer. Two-line clamp keeps the card from
+                      blowing up vertically; the full description
+                      is still available in the drawer. */}
+                  {f.description ? (
+                    <span
+                      className="mt-1 text-xs text-saw-grey-700 dark:text-saw-grey-300 line-clamp-2"
+                      data-testid="dashboard-top-finding-description"
+                    >
+                      {f.description}
+                    </span>
+                  ) : null}
                 </div>
               </button>
             </li>
@@ -856,6 +1007,446 @@ function TopFindingsCard({
         </ul>
       )}
     </div>
+  );
+}
+
+// PR #87 — Account Info sidebar card. Three rows:
+//   * Active AWS CLI profile (from `accountsGetActive` + the
+//     matching `Account.profile_name`)
+//   * Default GitHub account (token + repo via githubGetSettings)
+//   * Default AI provider (active provider via aiListProviders +
+//     aiGetSettings)
+//
+// Each row shows the configured value OR "Not configured" + a
+// Configure button. Configure opens an inline modal where
+// practical (GitHub, AI quick setup) or routes to Settings for
+// flows that need multi-step UX (Accounts add-account).
+function AccountInfoCard({
+  accounts,
+  onAccountsChanged,
+  onOpenSettings,
+}: {
+  accounts: Account[];
+  onAccountsChanged: () => void;
+  onOpenSettings: () => void;
+}) {
+  const t = useT();
+  const formatError = useIpcError();
+  const toast = useToast();
+
+  // Active-account lookup. We fetch the id (string) and resolve to
+  // the Account row locally so the displayed profile_name stays
+  // consistent with the rest of the dashboard's account list.
+  const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  const [github, setGithub] = useState<GithubSettings | null>(null);
+  const [aiSettings, setAiSettings] = useState<AiSettingsT | null>(null);
+  const [providers, setProviders] = useState<ProviderRecord[]>([]);
+
+  // Modal flags. Only one opens at a time.
+  const [ghOpen, setGhOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const [active, gh, ai, plist] = await Promise.all([
+        ipc.accountsGetActive(),
+        ipc.githubGetSettings(),
+        ipc.aiGetSettings(),
+        ipc.aiListProviders(),
+      ]);
+      setActiveAccountId(active);
+      setGithub(gh);
+      setAiSettings(ai);
+      setProviders(plist);
+    } catch (e) {
+      toast.error(formatError(e));
+    }
+  }, [formatError, toast]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const activeAccount = activeAccountId
+    ? accounts.find((a) => a.aws_account_id === activeAccountId)
+    : null;
+  const activeProfile = activeAccount?.profile_name ?? null;
+  const githubTokenConfigured = github?.token.configured ?? false;
+  const githubTokenLast4 = github?.token.last4 ?? null;
+  const githubRepo = github?.findings_repo;
+  const activeAiProvider = providers.find((p) => p.is_active) ?? null;
+  const aiKeyConnected = aiSettings?.key_connected ?? false;
+
+  return (
+    <div
+      className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-6"
+      data-testid="dashboard-account-info"
+    >
+      <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
+        {t("dashboard.account_info.title")}
+      </h3>
+      <ul className="mt-4 flex flex-col divide-y divide-saw-grey-100 dark:divide-saw-grey-800">
+        {/* AWS profile */}
+        <AccountInfoRow
+          label={t("dashboard.account_info.aws_profile.label")}
+          value={
+            activeProfile
+              ? `${activeAccount?.label ?? ""} · ${activeProfile}`
+              : null
+          }
+          notConfiguredText={
+            accounts.length === 0
+              ? t("dashboard.account_info.aws_profile.no_accounts")
+              : t("dashboard.account_info.aws_profile.no_active")
+          }
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={() => {
+            if (accounts.length === 0) {
+              onOpenSettings();
+            } else {
+              setPickerOpen(true);
+            }
+          }}
+          testId="aws-profile"
+        />
+        {/* GitHub */}
+        <AccountInfoRow
+          label={t("dashboard.account_info.github.label")}
+          value={
+            githubTokenConfigured
+              ? githubRepo
+                ? `${githubRepo.owner}/${githubRepo.name} · ••••${githubTokenLast4 ?? "XXXX"}`
+                : t("dashboard.account_info.github.token_only").replace(
+                    "{last4}",
+                    githubTokenLast4 ?? "XXXX",
+                  )
+              : null
+          }
+          notConfiguredText={t("dashboard.account_info.github.not_configured")}
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={() => setGhOpen(true)}
+          testId="github"
+        />
+        {/* AI */}
+        <AccountInfoRow
+          label={t("dashboard.account_info.ai.label")}
+          value={
+            aiKeyConnected && activeAiProvider
+              ? `${activeAiProvider.nickname} · ${activeAiProvider.provider_type}`
+              : null
+          }
+          notConfiguredText={t("dashboard.account_info.ai.not_configured")}
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={() => setAiOpen(true)}
+          testId="ai"
+        />
+      </ul>
+
+      <ActiveAccountPickerModal
+        open={pickerOpen}
+        accounts={accounts}
+        activeAccountId={activeAccountId}
+        onClose={() => setPickerOpen(false)}
+        onPicked={async (id) => {
+          try {
+            await ipc.accountsSetActive(id);
+            setPickerOpen(false);
+            toast.success(t("dashboard.account_info.aws_profile.saved"));
+            await reload();
+            onAccountsChanged();
+          } catch (e) {
+            toast.error(formatError(e));
+          }
+        }}
+      />
+      <GithubConfigureModal
+        open={ghOpen}
+        initial={github}
+        onClose={() => setGhOpen(false)}
+        onSaved={async () => {
+          setGhOpen(false);
+          toast.success(t("dashboard.account_info.github.saved"));
+          await reload();
+        }}
+      />
+      <AiQuickSetupModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        onSaved={async () => {
+          setAiOpen(false);
+          toast.success(t("dashboard.account_info.ai.saved"));
+          await reload();
+        }}
+      />
+    </div>
+  );
+}
+
+function AccountInfoRow({
+  label,
+  value,
+  notConfiguredText,
+  configureLabel,
+  onConfigure,
+  testId,
+}: {
+  label: string;
+  value: string | null;
+  notConfiguredText: string;
+  configureLabel: string;
+  onConfigure: () => void;
+  testId: string;
+}) {
+  return (
+    <li
+      className="flex items-start justify-between gap-3 py-3"
+      data-testid={`account-info-row-${testId}`}
+    >
+      <div className="flex min-w-0 flex-col">
+        <span className="text-xs uppercase tracking-wide text-saw-grey-500 dark:text-saw-grey-400">
+          {label}
+        </span>
+        {value ? (
+          <span
+            className="mt-0.5 text-small font-medium text-saw-grey-900 dark:text-saw-beige break-words"
+            data-testid={`account-info-row-${testId}-value`}
+          >
+            {value}
+          </span>
+        ) : (
+          <span
+            className="mt-0.5 text-small text-saw-grey-700 dark:text-saw-grey-300"
+            data-testid={`account-info-row-${testId}-empty`}
+          >
+            {notConfiguredText}
+          </span>
+        )}
+      </div>
+      {!value ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onConfigure}
+          data-testid={`account-info-row-${testId}-configure`}
+        >
+          {configureLabel}
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
+// PR #87 — Quick "pick which configured account is active" modal.
+// Used when the user has accounts in Settings → Accounts but none
+// is currently marked active. Re-uses `accountsSetActive` so the
+// selection routes through the same storage path as the full
+// Accounts UI.
+function ActiveAccountPickerModal({
+  open,
+  accounts,
+  activeAccountId,
+  onClose,
+  onPicked,
+}: {
+  open: boolean;
+  accounts: Account[];
+  activeAccountId: string | null;
+  onClose: () => void;
+  onPicked: (id: string) => Promise<void> | void;
+}) {
+  const t = useT();
+  const [pick, setPick] = useState<string>("");
+
+  useEffect(() => {
+    if (open) {
+      setPick(activeAccountId ?? accounts[0]?.aws_account_id ?? "");
+    }
+  }, [open, activeAccountId, accounts]);
+
+  if (!open) return null;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("dashboard.account_info.aws_profile.modal_title")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => void onPicked(pick)}
+            disabled={!pick}
+          >
+            {t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-small text-saw-grey-800 dark:text-saw-beige">
+        <p>{t("dashboard.account_info.aws_profile.modal_body")}</p>
+        <Select<string>
+          label={t("dashboard.account_info.aws_profile.label")}
+          value={pick}
+          options={accounts.map((a) => ({
+            value: a.aws_account_id,
+            label: `${a.label} · ${a.profile_name} (${maskAccountId(a.aws_account_id)})`,
+          }))}
+          onChange={setPick}
+        />
+      </div>
+    </Modal>
+  );
+}
+
+// PR #87 — Minimal GitHub config modal. Two fields: token + repo
+// (owner/name). Routes through the existing `githubSetToken` +
+// `githubSetFindingsRepo` IPCs so the saved values land in the
+// same storage Settings → GitHub reads from.
+//
+// We deliberately keep this simpler than the full Settings → GitHub
+// section: no "Generate token" link, no token-status pill, no
+// clear-token affordance. The dashboard surface is "get me up and
+// running"; deeper management still lives in Settings.
+function GithubConfigureModal({
+  open,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  open: boolean;
+  initial: GithubSettings | null;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+}) {
+  const t = useT();
+  const formatError = useIpcError();
+  const [token, setToken] = useState("");
+  const [repo, setRepo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [showToken, setShowToken] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setToken("");
+      setRepo(
+        initial?.findings_repo
+          ? `${initial.findings_repo.owner}/${initial.findings_repo.name}`
+          : "",
+      );
+      setShowToken(false);
+      setBusy(false);
+      setErr(null);
+    }
+  }, [open, initial]);
+
+  async function submit() {
+    setErr(null);
+    const trimmedToken = token.trim();
+    const trimmedRepo = repo.trim();
+    if (!trimmedToken && !initial?.token.configured) {
+      setErr(t("dashboard.account_info.github.error.no_token"));
+      return;
+    }
+    if (trimmedRepo) {
+      const parts = trimmedRepo.split("/");
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        setErr(t("dashboard.account_info.github.error.bad_repo"));
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      if (trimmedToken) {
+        await ipc.githubSetToken(trimmedToken);
+      }
+      if (trimmedRepo) {
+        const [owner, name] = trimmedRepo.split("/");
+        await ipc.githubSetFindingsRepo({ owner, name });
+      }
+      await onSaved();
+    } catch (e) {
+      setErr(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) return null;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("dashboard.account_info.github.modal_title")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => void submit()}
+            disabled={busy}
+            data-testid="github-configure-save"
+          >
+            {busy ? t("github.token.saving") : t("common.save")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4 text-small text-saw-grey-800 dark:text-saw-beige">
+        <p>{t("dashboard.account_info.github.modal_body")}</p>
+        <label className="flex flex-col gap-1">
+          <span>{t("github.token.label")}</span>
+          <div className="relative">
+            <input
+              type={showToken ? "text" : "password"}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={
+                initial?.token.last4
+                  ? `••••••••••••${initial.token.last4}`
+                  : t("github.token.placeholder")
+              }
+              autoComplete="off"
+              className="w-full rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 pr-20 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
+              data-testid="github-configure-token"
+            />
+            <button
+              type="button"
+              onClick={() => setShowToken((v) => !v)}
+              aria-pressed={showToken}
+              className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-saw-grey-700 dark:text-saw-grey-300 hover:text-saw-grey-900 dark:hover:text-saw-beige focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-saw-orange rounded-r-card"
+            >
+              {showToken ? t("ai.key.hide") : t("ai.key.show")}
+            </button>
+          </div>
+          <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
+            {t("github.token.hint")}
+          </span>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span>{t("dashboard.account_info.github.repo_label")}</span>
+          <input
+            type="text"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            placeholder="acme/cloud-infra"
+            autoComplete="off"
+            className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
+            data-testid="github-configure-repo"
+          />
+        </label>
+        {err ? (
+          <p role="alert" className="text-small text-saw-red">
+            {err}
+          </p>
+        ) : null}
+      </div>
+    </Modal>
   );
 }
 

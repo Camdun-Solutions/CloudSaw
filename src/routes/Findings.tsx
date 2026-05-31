@@ -94,8 +94,15 @@ function severityBorder(sev: Severity, status: FindingStatus): string {
     case "medium":
       return "border-l-saw-gold";
     case "low":
+      // PR #87 — Low used to share the grey-400 border with
+      // informational. Yellow distinguishes it as its own
+      // severity band instead of "secondary informational".
+      return "border-l-saw-yellow";
     case "informational":
-      return "border-l-saw-grey-400";
+      // PR #87 — Informational moves from grey to navy so it stops
+      // collapsing visually into chrome-grey (the row separator,
+      // version footer, etc. are all grey-400/500).
+      return "border-l-saw-navy";
   }
 }
 
