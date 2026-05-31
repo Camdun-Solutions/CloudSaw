@@ -85,6 +85,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0014_finding_resource_attributes",
         include_str!("../../migrations/0014_finding_resource_attributes.sql"),
     ),
+    (
+        "0015_ai_suggestions",
+        include_str!("../../migrations/0015_ai_suggestions.sql"),
+    ),
 ];
 
 pub fn run(db_path: &Path) -> Result<(), AppError> {

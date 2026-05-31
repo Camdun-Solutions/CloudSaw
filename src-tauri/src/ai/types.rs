@@ -215,6 +215,14 @@ pub struct AiRequestPreview {
     /// key from `cloudsaw.llm_api_key` with `account = provider_id`.
     #[serde(default)]
     pub provider_id: String,
+    /// PR #85 — the finding the suggestion is for. NEVER sent to the
+    /// provider (the request bodies are built from `system_prompt` +
+    /// `user_message` alone, both of which carry only category-level
+    /// digest fields). The `send` path uses this only to key the
+    /// post-call persistence row in `ai_suggestions` so the UI can
+    /// restore the answer when the user reopens the finding.
+    #[serde(default)]
+    pub finding_id: String,
     pub model: String,
     /// The system prompt the provider receives. Constant template;
     /// no per-call substitution other than the digest values below.

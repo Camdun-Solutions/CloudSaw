@@ -415,7 +415,11 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
     setError(null);
     setErrorCode(null);
     setTicket(null);
-    setAiSuggestion(null);
+    // PR #85 — don't clear the AI suggestion synchronously on
+    // load; the persisted value coming back from `aiGetSuggestion`
+    // below will populate it. Clearing first would flash the
+    // "request a suggestion" CTA between load and the IPC return
+    // even when the user already has a persisted answer.
     setAiError(null);
     try {
       const d = await ipc.findingsGet(findingId);
@@ -426,18 +430,24 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
       // those don't throw, so we surface them as their respective empty
       // states below.
       const ruleKey = d.finding.rule_key;
-      const [art, map, t2, gh, ai] = await Promise.all([
+      const [art, map, t2, gh, ai, persistedAi] = await Promise.all([
         ipc.kbGetArticle(ruleKey),
         ipc.kbGetControlMappings(ruleKey),
         ipc.githubGetFindingTicket(findingId),
         ipc.githubGetSettings(),
         ipc.aiGetSettings(),
+        ipc.aiGetSuggestion(findingId),
       ]);
       setArticle(art);
       setMapping(map);
       setTicket(t2);
       setGithub(gh);
       setAiSettings(ai);
+      // PR #85 — restore the persisted suggestion (if any). When
+      // the user opens this finding again the AI answer they got
+      // last session is right there in the panel — no need to
+      // regenerate, no extra tokens spent.
+      setAiSuggestion(persistedAi);
     } catch (err) {
       setError(formatError(err));
       setErrorCode(
@@ -489,6 +499,21 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
       setAiError(formatError(err));
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  // PR #85 — Drop the persisted suggestion for this finding (the
+  // "Clear recommendation" button). The Regenerate button just
+  // re-runs `requestAiSuggestion`, which on success overwrites the
+  // stored row.
+  async function clearAiSuggestion() {
+    if (!findingId) return;
+    try {
+      await ipc.aiClearSuggestion(findingId);
+      setAiSuggestion(null);
+      setAiError(null);
+    } catch (err) {
+      setAiError(formatError(err));
     }
   }
 
@@ -630,6 +655,7 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
           aiError={aiError}
           busy={aiBusy}
           onRequest={() => void requestAiSuggestion()}
+          onClear={() => void clearAiSuggestion()}
         />
       </div>
       <AiQuickSetupModal
@@ -691,18 +717,26 @@ function AiSuggestionBlock({
   aiError,
   busy,
   onRequest,
+  onClear,
 }: {
   settings: AiSettingsT | null;
   suggestion: AiSuggestion | null;
   aiError: string | null;
   busy: boolean;
   onRequest: () => void;
+  onClear: () => void;
 }) {
   const t = useT();
   const ready = !!settings?.key_connected;
-  const ctaLabel = ready
-    ? t("ai.suggestion.cta")
-    : t("ai.suggestion.cta_setup");
+  // PR #85 — CTA label depends on three states: not configured →
+  // "Connect AI provider…"; configured but no suggestion → "AI
+  // suggestion…"; suggestion present → "Regenerate" (re-running the
+  // same flow overwrites the persisted row in `ai_suggestions`).
+  const ctaLabel = !ready
+    ? t("ai.suggestion.cta_setup")
+    : suggestion
+      ? t("ai.suggestion.regenerate")
+      : t("ai.suggestion.cta");
 
   return (
     <div
@@ -714,21 +748,36 @@ function AiSuggestionBlock({
       className="mt-5 min-w-0 overflow-hidden rounded-card border border-dashed border-saw-grey-300 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
       data-testid="ai-suggestion-block"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <span className="rounded-full bg-saw-grey-200 dark:bg-saw-grey-700 px-2 py-0.5 text-xs font-medium text-saw-grey-800 dark:text-saw-beige">
             {t("ai.suggestion.label")}
           </span>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onRequest}
-          disabled={busy}
-          data-testid="ai-suggestion-cta"
-        >
-          {ctaLabel}
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* PR #85 — Clear renders next to Regenerate when a
+              suggestion is persisted. Hidden in the no-suggestion
+              state to avoid cluttering the first-use surface. */}
+          {suggestion && !busy ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClear}
+              data-testid="ai-suggestion-clear"
+            >
+              {t("ai.suggestion.clear")}
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onRequest}
+            disabled={busy}
+            data-testid="ai-suggestion-cta"
+          >
+            {ctaLabel}
+          </Button>
+        </div>
       </div>
 
       {busy ? (

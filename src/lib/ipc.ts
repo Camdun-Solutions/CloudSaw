@@ -536,7 +536,15 @@ export type PanicWipeResult = {
 
 export type RepoSelection = { owner: string; name: string };
 
-export type TokenStatus = { configured: boolean };
+export type TokenStatus = {
+  configured: boolean;
+  /** PR #85 — Last 4 characters of the stored PAT (or null when no
+   *  token is set). The full value never crosses IPC; this lets the
+   *  Settings UI render a "saved token ends in •••XYZW" affordance
+   *  so the user can see at a glance what's stored without exposing
+   *  the full credential to a shoulder-surfer. */
+  last4: string | null;
+};
 
 export type GithubSettings = {
   token: TokenStatus;
@@ -566,6 +574,10 @@ export type IssuePreview = {
   title: string;
   body: string;
   labels: string[];
+  /** PR #85 — GitHub usernames to assign on issue creation. Empty
+   *  vec means "no assignees" (the default). The submit path passes
+   *  these straight through to the GitHub API's `assignees` array. */
+  assignees: string[];
   bundle: DiagnosticBundle;
 };
 
@@ -717,6 +729,12 @@ export type AiRequestPreview = {
    * "what we're about to send" modal can name the exact connected-
    * provider row by nickname. */
   provider_id: string;
+  /** PR #85 — the finding_id the suggestion is for. NEVER sent to
+   *  the provider (the request bodies are built from system_prompt
+   *  + user_message alone). Used by the backend's persistence layer
+   *  to key the `ai_suggestions` row so the UI can restore the
+   *  answer when the user reopens the finding. */
+  finding_id: string;
   model: string;
   system_prompt: string;
   user_message: string;
@@ -1288,6 +1306,15 @@ export const ipc = {
     });
   },
 
+  /** PR #85 — List assignable GitHub usernames for a repo. Powers
+   *  the assignee dropdown in the issue submission modal. Rejects
+   *  with `github_no_token` if no PAT is configured; with
+   *  `github_token_invalid` if the PAT lacks Metadata: Read /
+   *  classic `repo` scope. */
+  githubListAssignees(repo: RepoSelection): Promise<string[]> {
+    return invoke<string[]>("github_list_assignees", { repo });
+  },
+
   /** Read the linked ticket for a finding, if any. */
   githubGetFindingTicket(findingId: string): Promise<FindingTicket | null> {
     return invoke<FindingTicket | null>("github_get_finding_ticket", { findingId });
@@ -1397,6 +1424,27 @@ export const ipc = {
    * Rejects with `ai_no_provider_key` if no key is connected. */
   aiSendRequest(preview: AiRequestPreview): Promise<AiSuggestion> {
     return invoke<AiSuggestion>("ai_send_request", { preview });
+  },
+
+  /** PR #85 — Sample request preview (no finding required). Powers
+   *  the Settings → AI "Sample request" panel so the user can audit
+   *  exactly what gets transmitted on a real AI suggestion call. */
+  aiGetSampleRequest(): Promise<AiRequestPreview> {
+    return invoke<AiRequestPreview>("ai_get_sample_request");
+  },
+
+  /** PR #85 — Read the persisted AI suggestion for a finding. The
+   *  panel calls this on mount so the user sees the same answer they
+   *  got last session. Returns `null` when no suggestion has been
+   *  generated for this finding. */
+  aiGetSuggestion(findingId: string): Promise<AiSuggestion | null> {
+    return invoke<AiSuggestion | null>("ai_get_suggestion", { findingId });
+  },
+
+  /** PR #85 — Drop the persisted AI suggestion. Used by the "Clear
+   *  recommendation" button. */
+  aiClearSuggestion(findingId: string): Promise<void> {
+    return invoke<void>("ai_clear_suggestion", { findingId });
   },
 
   // --- Onboarding wizard (Contract 14) -------------------------------

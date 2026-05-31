@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Button, Logo, Modal, PasswordField, Select, Switch, TagInput } from "@/components";
 import { useAppearance } from "@/hooks/useAppearance";
+import { useToast } from "@/contexts/ToastContext";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import type { Appearance } from "@/lib/appearance";
@@ -27,6 +28,7 @@ import {
   JOB_ROLE_MAX_LEN,
   KNOWN_COMPLIANCE_FRAMEWORKS,
   type AiProvider,
+  type AiRequestPreview,
   type AiSettings as AiSettingsT,
   type BusinessContext,
   type EnvironmentType,
@@ -135,6 +137,7 @@ export default function Settings({
 }: Props) {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const { state, refresh } = useLock();
 
   const [period, setPeriod] = useState<PeriodChoice>("7d");
@@ -185,6 +188,7 @@ export default function Settings({
       await refresh();
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 2000);
+      toast.success(t("toast.applock_settings_saved"));
     } catch (err) {
       setSaveError(formatError(err));
     } finally {
@@ -775,6 +779,7 @@ function choiceToPeriod(c: RetentionChoice): RetentionPeriod {
 function RetentionSection() {
   const t = useT();
   const formatError = useIpcError();
+  const globalToast = useToast();
   const [settings, setSettings] = useState<RetentionSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -813,6 +818,7 @@ function RetentionSection() {
     try {
       await ipc.retentionSetScan(choiceToPeriod(c));
       await reload();
+      globalToast.success(t("toast.retention_scan_saved"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -822,6 +828,7 @@ function RetentionSection() {
     try {
       await ipc.retentionSetEventlog(choiceToPeriod(c));
       await reload();
+      globalToast.success(t("toast.retention_eventlog_saved"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -1346,6 +1353,7 @@ function ChangePasswordDialog({
 function GithubSection() {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const [settings, setSettings] = useState<GithubSettings | null>(null);
   const [tokenInput, setTokenInput] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -1378,6 +1386,7 @@ function GithubSection() {
       setTokenSaved(true);
       window.setTimeout(() => setTokenSaved(false), 3000);
       await reload();
+      toast.success(t("toast.github_token_saved"));
     } catch (e) {
       setErr(formatError(e));
     } finally {
@@ -1389,6 +1398,7 @@ function GithubSection() {
     try {
       await ipc.githubClearToken();
       await reload();
+      toast.success(t("toast.github_token_cleared"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -1404,6 +1414,7 @@ function GithubSection() {
       }
       await ipc.githubSetFindingsRepo({ owner: parts[0], name: parts[1] });
       await reload();
+      toast.success(t("toast.github_repo_saved"));
     } catch (e) {
       setErr(formatError(e));
     } finally {
@@ -1416,6 +1427,7 @@ function GithubSection() {
       await ipc.githubSetFindingsRepo(null);
       setRepoInput("");
       await reload();
+      toast.success(t("toast.github_repo_cleared"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -1458,9 +1470,20 @@ function GithubSection() {
         </p>
         <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
           <span>{t("github.token.label")}</span>
+          {/* PR #85 — when a token is configured the input shows the
+              obfuscated form (•••• + last 4 chars) so the user can
+              confirm at a glance which credential is stored. Typing
+              into the input replaces the stored token (Save commits).
+              Leaving the input empty keeps the stored token. */}
           <input
-            type="password"
-            value={tokenInput}
+            type="text"
+            value={
+              tokenInput.length > 0
+                ? tokenInput
+                : settings.token.last4
+                  ? `••••••••••••${settings.token.last4}`
+                  : ""
+            }
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder={t("github.token.placeholder")}
             autoComplete="off"
@@ -1594,6 +1617,7 @@ function AddProviderModal({
 }) {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const [providerType, setProviderType] = useState<AiProvider>("anthropic");
   const [nickname, setNickname] = useState("");
   const [keyInput, setKeyInput] = useState("");
@@ -1633,6 +1657,7 @@ function AddProviderModal({
       // even though the underlying credential is fine).
       await ipc.aiAddProvider(providerType, nickname.trim(), trimmedKey);
       setKeyInput("");
+      toast.success(t("toast.ai_provider_added"));
       onSaved();
     } catch (e) {
       setErr(formatError(e));
@@ -1751,6 +1776,7 @@ function EditProviderModal({
 }) {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const [nickname, setNickname] = useState("");
   const [keyInput, setKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1775,8 +1801,9 @@ function EditProviderModal({
       setErr(t("ai.providers.error.no_nickname"));
       return;
     }
+    const trimmedKey = keyInput.trim();
     const nicknameChanged = trimmedNick !== provider.nickname;
-    const keyChanged = keyInput.trim().length > 0;
+    const keyChanged = trimmedKey.length > 0;
     if (!nicknameChanged && !keyChanged) {
       onClose();
       return;
@@ -1786,9 +1813,10 @@ function EditProviderModal({
       await ipc.aiUpdateProvider(
         provider.provider_id,
         nicknameChanged ? trimmedNick : null,
-        keyChanged ? keyInput : null,
+        keyChanged ? trimmedKey : null,
       );
       setKeyInput("");
+      toast.success(t("toast.ai_provider_updated"));
       onSaved();
     } catch (e) {
       setErr(formatError(e));
@@ -1865,6 +1893,7 @@ function EditProviderModal({
 function AiSection() {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const [settings, setSettings] = useState<AiSettingsT | null>(null);
   // PR #74 — multi-provider list. Renders one row per connected
   // provider; each row has a meatball menu with Edit / Delete.
@@ -1910,6 +1939,7 @@ function AiSection() {
     try {
       await ipc.aiSetActiveProvider(providerId);
       await reload();
+      toast.success(t("toast.ai_active_provider_saved"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -1922,6 +1952,7 @@ function AiSection() {
       await ipc.aiDeleteProvider(deleteProvider.provider_id);
       setDeleteProvider(null);
       await reload();
+      toast.success(t("toast.ai_provider_deleted"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -1938,6 +1969,7 @@ function AiSection() {
       setCtxSaved(true);
       window.setTimeout(() => setCtxSaved(false), 3000);
       await reload();
+      toast.success(t("toast.ai_context_saved"));
     } catch (e) {
       setErr(formatError(e));
     }
@@ -2333,8 +2365,189 @@ function AiSection() {
           </p>
         ) : null}
       </div>
+      <AiSampleRequestSection />
     </section>
     </>
+  );
+}
+
+// PR #85 — Sample request preview re-homed onto Settings. The user
+// asked for the warning messages / system prompt / sample user
+// message that used to gate every per-finding suggestion to live
+// here instead, so the in-panel flow stays clean while the audit
+// surface stays accessible. Lazy-loaded on click — the user shouldn't
+// pay the IPC round-trip every time they open Settings.
+function AiSampleRequestSection() {
+  const t = useT();
+  const formatError = useIpcError();
+  const [preview, setPreview] = useState<AiRequestPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+
+  async function load() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const p = await ipc.aiGetSampleRequest();
+      setPreview(p);
+    } catch (e) {
+      setErr(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && !preview && !busy) void load();
+  }
+
+  return (
+    <div
+      className="mt-6 rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
+      data-testid="ai-sample-request"
+    >
+      <button
+        type="button"
+        className="flex w-full items-center justify-between text-left"
+        onClick={toggle}
+        aria-expanded={open}
+      >
+        <div>
+          <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
+            {t("ai.sample.title")}
+          </h3>
+          <p className="mt-1 text-small text-saw-grey-700 dark:text-saw-beige">
+            {t("ai.sample.subtitle")}
+          </p>
+        </div>
+        <span className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+          {open ? t("ai.sample.hide") : t("ai.sample.show")}
+        </span>
+      </button>
+      {open ? (
+        <div className="mt-4 flex flex-col gap-3">
+          {busy ? (
+            <p className="text-small text-saw-grey-700 dark:text-saw-beige">
+              {t("common.loading")}
+            </p>
+          ) : null}
+          {err ? (
+            <p role="alert" className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red break-words">
+              {err}
+            </p>
+          ) : null}
+          {preview ? <AiSamplePreviewBody preview={preview} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AiSamplePreviewBody({ preview }: { preview: AiRequestPreview }) {
+  const t = useT();
+  return (
+    <div
+      className="flex flex-col gap-3 text-small text-saw-grey-800 dark:text-saw-beige"
+      data-testid="ai-sample-preview-body"
+    >
+      <p>{t("ai.preview.subtitle")}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+            {t("ai.preview.provider")}
+          </div>
+          <div className="font-mono text-saw-grey-700 dark:text-saw-grey-300">
+            {preview.provider}
+          </div>
+        </div>
+        <div>
+          <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+            {t("ai.preview.model")}
+          </div>
+          <div className="font-mono text-saw-grey-700 dark:text-saw-grey-300">
+            {preview.model}
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.preview.digest_label")}
+        </div>
+        <div className="font-mono text-xs text-saw-grey-700 dark:text-saw-grey-300">
+          <div>rule_key: {preview.digest.rule_key}</div>
+          <div>service: {preview.digest.service}</div>
+          <div>resource_category: {preview.digest.resource_category}</div>
+          <div>severity: {preview.digest.severity}</div>
+          <div>
+            checked / flagged: {preview.digest.checked_items} /{" "}
+            {preview.digest.flagged_items}
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.preview.context_label")}
+        </div>
+        <div className="font-mono text-xs text-saw-grey-700 dark:text-saw-grey-300">
+          <div>industry: {preview.context.industry || "(none)"}</div>
+          <div>environment_type: {preview.context.environment_type}</div>
+          <div>
+            compliance: {preview.context.compliance.join(", ") || "(none)"}
+          </div>
+          <div>risk_tolerance: {preview.context.risk_tolerance}</div>
+          <div>team_size: {preview.context.team_size}</div>
+        </div>
+      </div>
+      {preview.flags.industry_identifying ||
+      preview.flags.compliance_identifying ? (
+        <div
+          className="rounded-card border border-saw-red/30 bg-saw-red/5 px-3 py-2 text-saw-red"
+          data-testid="ai-sample-flags"
+        >
+          <div className="font-medium">{t("ai.preview.flags_label")}</div>
+          {preview.flags.industry_identifying ? (
+            <div>{t("ai.preview.flag_industry")}</div>
+          ) : null}
+          {preview.flags.compliance_identifying ? (
+            <div>{t("ai.preview.flag_compliance")}</div>
+          ) : null}
+        </div>
+      ) : null}
+      <div>
+        <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.preview.placeholders_label")}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {preview.placeholders_used.map((p) => (
+            <span
+              key={p}
+              className="rounded-full bg-saw-grey-100 dark:bg-saw-grey-800 px-2 py-0.5 text-xs font-mono text-saw-grey-800 dark:text-saw-beige"
+            >
+              {p}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div>
+        <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.preview.system_label")}
+        </div>
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-2 font-mono text-xs text-saw-grey-800 dark:text-saw-beige">
+          {preview.system_prompt}
+        </pre>
+      </div>
+      <div>
+        <div className="font-medium text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.preview.user_label")}
+        </div>
+        <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-2 font-mono text-xs text-saw-grey-800 dark:text-saw-beige">
+          {preview.user_message}
+        </pre>
+      </div>
+    </div>
   );
 }
 
@@ -2343,6 +2556,7 @@ function AiSection() {
 function ReportSection() {
   const t = useT();
   const formatError = useIpcError();
+  const toast = useToast();
   const [settings, setSettings] = useState<ReportSettingsT | null>(null);
   const [busy, setBusy] = useState(false);
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -2389,6 +2603,7 @@ function ReportSection() {
       await ipc.reportSetSettings(settings!);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2500);
+      toast.success(t("toast.report_settings_saved"));
     } catch (e) {
       setErr(formatError(e));
     } finally {

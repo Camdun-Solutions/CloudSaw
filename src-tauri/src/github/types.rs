@@ -21,10 +21,18 @@ impl RepoSelection {
 
 /// Status of the configured PAT, used by the Settings UI to decide which
 /// affordances to render. The token VALUE never crosses IPC — only whether
-/// one exists and what scope-level check we last performed.
+/// one exists, plus the last 4 characters so the UI can render a "saved
+/// token ends in •••XYZW" affordance per PR #85's spec ("the obfuscated
+/// token should appear in the field and only show the last four digits").
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenStatus {
     pub configured: bool,
+    /// Last 4 characters of the stored PAT, or `None` when no token is
+    /// stored. Safe to display — surfacing four chars of a 40-char
+    /// classic PAT (or longer fine-grained PAT) leaks no useful
+    /// material for guessing the rest. Mirrors the pattern the AI
+    /// providers use for `key_last4` on `ProviderRecord`.
+    pub last4: Option<String>,
 }
 
 /// Status of the entire GitHub integration: whether a token is set and
@@ -52,6 +60,13 @@ pub struct IssuePreview {
     pub title: String,
     pub body: String,
     pub labels: Vec<String>,
+    /// PR #85 — GitHub usernames to assign on issue creation. Empty
+    /// when the user hasn't picked any (the default). The submit
+    /// path passes these straight through to the
+    /// `POST /repos/{owner}/{name}/issues` payload, which GitHub
+    /// fans out to the corresponding assignee invitations.
+    #[serde(default)]
+    pub assignees: Vec<String>,
     /// Surfaced separately so the UI can render it with its own affordance
     /// ("Copy bundle") and so a future export-to-file action doesn't have
     /// to re-derive it.

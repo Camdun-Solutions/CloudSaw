@@ -233,6 +233,7 @@ fn happy_with_valid_token_file_bug_files_via_api_after_review() {
         &preview.title,
         &preview.body,
         &preview.labels,
+        &preview.assignees,
     )
     .unwrap();
 
@@ -297,6 +298,7 @@ fn happy_finding_ticket_files_on_user_selected_repo_with_remediation() {
         &preview.title,
         &preview.body,
         &preview.labels,
+        &preview.assignees,
     )
     .unwrap();
     // Production path goes through submit_finding_ticket which we
@@ -345,6 +347,7 @@ fn error_invalid_token_yields_actionable_code_browser_fallback_still_works() {
         &preview.title,
         &preview.body,
         &preview.labels,
+        &preview.assignees,
     )
     .unwrap_err();
     assert!(matches!(err, GithubError::TokenInvalid));
@@ -393,6 +396,7 @@ fn error_duplicate_ticket_is_rejected_existing_link_remains() {
         title: "duplicate".into(),
         body: "duplicate".into(),
         labels: vec!["x".into()],
+        assignees: vec![],
         bundle: DiagnosticBundle {
             app_version: "x".into(),
             os_family: "x".into(),
