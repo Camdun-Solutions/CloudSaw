@@ -23,15 +23,21 @@
 // the data refreshes immediately after a scan completes (without
 // requiring the user to leave and return).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Badge,
   Button,
   EmptyState,
+  LineChart,
   Logo,
+  MeatballMenu,
+  Modal,
+  Select,
   SeverityBadge,
 } from "@/components";
+import type { Series as ChartSeries } from "@/components/LineChart";
+import { useToast } from "@/contexts/ToastContext";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import {
@@ -41,6 +47,7 @@ import {
   type Account,
   type Finding,
   type ScanRecord,
+  type ScanSeverityHistory,
   type Severity,
 } from "@/lib/ipc";
 import {
@@ -67,8 +74,21 @@ type Props = {
   }) => void;
 };
 
-const RECENT_LIMIT = 5;
+// PR #86 — Scan history table replaces the 5-row recent activity
+// card; bumped to 20 so the table actually shows history rather than
+// just the last handful of runs.
+const SCAN_HISTORY_LIMIT = 20;
 const TOP_FINDINGS_LIMIT = 5;
+
+// PR #86 — Findings-over-time chart fetches up to this many scans
+// per account. Caller can narrow further via the time-period filter
+// on the chart toolbar.
+const HISTORY_CHART_LIMIT = 30;
+
+// PR #86 — Time-period filter for the trend chart. Filters scans
+// in `started_at` by absolute time window. "All" returns every
+// scan in the fetched history window (up to HISTORY_CHART_LIMIT).
+type TimeRange = "7d" | "30d" | "90d" | "365d" | "all";
 
 export default function Home({ onOpenSettings, onOpenFinding }: Props) {
   const t = useT();
@@ -80,26 +100,54 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
   const [topFindings, setTopFindings] = useState<Finding[] | null>(null);
   const [latestScan, setLatestScan] = useState<ScanRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // PR #86 — Dashboard now scopes the trend chart + scan history to
+  // a single account so the time axis stays meaningful (cross-account
+  // mixing would put unrelated scan lineages on the same X axis).
+  // Defaults to the active account if set; falls back to the first
+  // account. Picker lets the user switch.
+  const [chartAccountId, setChartAccountId] = useState<string | null>(null);
+  const [history, setHistory] = useState<ScanSeverityHistory[] | null>(null);
+  const [timeRange, setTimeRange] = useState<TimeRange>("90d");
 
   const reload = useCallback(async () => {
     setLoadError(null);
     try {
       // 1. Accounts. If none, both downstream queries become empty.
-      const acctList = await ipc.accountsList();
+      const [acctList, activeAcctId] = await Promise.all([
+        ipc.accountsList(),
+        ipc.accountsGetActive(),
+      ]);
       setAccounts(acctList);
 
       if (acctList.length === 0) {
         setRecentScans([]);
         setTopFindings([]);
         setLatestScan(null);
+        setHistory([]);
+        setChartAccountId(null);
         return;
       }
 
-      // 2. Recent scans across all accounts — parallel fetch then
+      // PR #86 — pick the chart's scoped account. Honor user's
+      // previous pick when still valid; otherwise default to active
+      // → first account.
+      setChartAccountId((prev) => {
+        if (prev && acctList.some((a) => a.aws_account_id === prev)) {
+          return prev;
+        }
+        if (activeAcctId && acctList.some((a) => a.aws_account_id === activeAcctId)) {
+          return activeAcctId;
+        }
+        return acctList[0].aws_account_id;
+      });
+
+      // 2. Scan history across all accounts — parallel fetch then
       //    merge + sort by started_at (newest first), take top N.
+      //    PR #86: bumped limit to 20 since the table replaces the
+      //    old "last 5" recent-activity card.
       const perAccount = await Promise.all(
         acctList.map((a) =>
-          ipc.scannerListRecent(a.aws_account_id, RECENT_LIMIT),
+          ipc.scannerListRecent(a.aws_account_id, SCAN_HISTORY_LIMIT),
         ),
       );
       const merged = perAccount.flat().sort((a, b) => {
@@ -107,7 +155,7 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
           new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
         );
       });
-      setRecentScans(merged.slice(0, RECENT_LIMIT));
+      setRecentScans(merged.slice(0, SCAN_HISTORY_LIMIT));
 
       // 3. Top findings — pick the most recent scan that reached a
       //    terminal state with output (complete / complete_with_warnings)
@@ -139,6 +187,28 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
       // stays visible; just surface the error banner.
     }
   }, [formatError]);
+
+  // PR #86 — Reload the trend chart whenever the scoped account
+  // changes (or the surrounding reload bumps a new account into
+  // focus). Separate effect so the heavy chart fetch doesn't block
+  // the table / top-findings paint.
+  useEffect(() => {
+    if (!chartAccountId) return;
+    let cancelled = false;
+    setHistory(null);
+    ipc.findingsHistoryBySeverity(chartAccountId, HISTORY_CHART_LIMIT)
+      .then((rows) => {
+        if (!cancelled) setHistory(rows);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(formatError(err));
+        setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chartAccountId, formatError]);
 
   useEffect(() => {
     void reload();
@@ -227,84 +297,479 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
         ) : null}
 
         {hasAccounts ? (
-          // PR #71: Top findings now renders FIRST. Recent activity
-          // is secondary context; the dominant card on the dashboard
-          // should be "what's broken right now," not "what did I do
-          // recently."
-          <div className="mt-8 grid gap-6 lg:grid-cols-2">
-            <TopFindingsCard
-              findings={topFindings}
-              latestScan={latestScan}
-              onOpenFinding={onOpenFinding}
-            />
-            <RecentActivityCard
-              scans={recentScans}
-              accounts={accounts ?? []}
-            />
-          </div>
+          <>
+            {/* PR #86 — Findings-over-time chart pinned at the top of
+                the dashboard so the user sees the trend before the
+                detail cards. Scoped to one account so the X axis stays
+                semantically clean (mixing scan lineages would make the
+                remediated delta meaningless). */}
+            <div className="mt-8">
+              <FindingsTrendChart
+                accounts={accounts ?? []}
+                history={history}
+                accountId={chartAccountId}
+                onAccountChange={setChartAccountId}
+                timeRange={timeRange}
+                onTimeRangeChange={setTimeRange}
+              />
+            </div>
+
+            {/* PR #71: Top findings renders below the trend chart so
+                the user can drill from "what changed" to "what's
+                broken right now". */}
+            <div className="mt-6">
+              <TopFindingsCard
+                findings={topFindings}
+                latestScan={latestScan}
+                onOpenFinding={onOpenFinding}
+              />
+            </div>
+
+            {/* PR #86 — Scan history table replaces the old
+                "Recent activity" card. Same data, richer affordances
+                (re-run + delete via meatball menu). */}
+            <div className="mt-6">
+              <ScanHistoryTable
+                scans={recentScans}
+                accounts={accounts ?? []}
+                onScansChanged={() => void reload()}
+              />
+            </div>
+          </>
         ) : null}
       </section>
     </main>
   );
 }
 
-function RecentActivityCard({
-  scans,
+// PR #86 — Findings-over-time chart. Lives at the top of the
+// dashboard. X axis: each completed scan in the time-range window
+// (oldest left → newest right). Y axis: count of findings per
+// severity bucket. Five series:
+//   * High (+ Critical) — saw-red
+//   * Medium             — saw-orange
+//   * Low                — saw-grey-400
+//   * Informational      — saw-grey-300
+//   * Remediated         — saw-green (delta to previous scan)
+//
+// The first scan in the window has no "remediated" point — there is
+// no previous scan to compare against. The series is rendered with
+// that point dropped so the area fill doesn't anchor at zero
+// (which would imply "0 remediated" rather than "no data yet").
+function FindingsTrendChart({
   accounts,
+  history,
+  accountId,
+  onAccountChange,
+  timeRange,
+  onTimeRangeChange,
 }: {
-  scans: ScanRecord[] | null;
   accounts: Account[];
+  history: ScanSeverityHistory[] | null;
+  accountId: string | null;
+  onAccountChange: (id: string) => void;
+  timeRange: TimeRange;
+  onTimeRangeChange: (r: TimeRange) => void;
 }) {
   const t = useT();
+
+  // Filter by time range. "all" returns everything in the fetched
+  // window. Other windows compute cutoff = now - N days.
+  const filtered = useMemo(() => {
+    if (!history) return null;
+    if (timeRange === "all") return history;
+    const days =
+      timeRange === "7d"
+        ? 7
+        : timeRange === "30d"
+          ? 30
+          : timeRange === "90d"
+            ? 90
+            : 365;
+    const cutoff = Date.now() - days * 86400 * 1000;
+    return history.filter((h) => new Date(h.started_at).getTime() >= cutoff);
+  }, [history, timeRange]);
+
+  const series: ChartSeries[] = useMemo(() => {
+    if (!filtered) return [];
+    // X coord = scan index (0, 1, 2, …) so the line spacing reads
+    // as "one tick per scan" regardless of how clustered the
+    // timestamps are. Tooltip / label carries the formatted date.
+    const mkPoint = (h: ScanSeverityHistory, i: number, y: number) => ({
+      x: i,
+      y,
+      label: formatTimestamp(h.started_at),
+    });
+    return [
+      {
+        id: "high",
+        label: t("dashboard.chart.series.high"),
+        color: "#E63946", // saw-red — high + critical merged per spec.
+        points: filtered.map((h, i) => mkPoint(h, i, h.high + h.critical)),
+      },
+      {
+        id: "medium",
+        label: t("dashboard.chart.series.medium"),
+        color: "#F77F1F", // saw-orange
+        points: filtered.map((h, i) => mkPoint(h, i, h.medium)),
+      },
+      {
+        id: "low",
+        label: t("dashboard.chart.series.low"),
+        color: "#8A92A0", // saw-grey-400
+        points: filtered.map((h, i) => mkPoint(h, i, h.low)),
+      },
+      {
+        id: "informational",
+        label: t("dashboard.chart.series.informational"),
+        color: "#B7BDC7", // saw-grey-300
+        points: filtered.map((h, i) => mkPoint(h, i, h.informational)),
+      },
+      {
+        id: "remediated",
+        label: t("dashboard.chart.series.remediated"),
+        color: "#22A06B", // saw-green
+        // Drop the first scan's remediated point — it has no
+        // previous scan to delta against.
+        points: filtered
+          .map((h, i) =>
+            h.remediated === null ? null : mkPoint(h, i, h.remediated),
+          )
+          .filter((p): p is NonNullable<typeof p> => p !== null),
+      },
+    ];
+  }, [filtered, t]);
+
+  const accountOptions = accounts.map((a) => ({
+    value: a.aws_account_id,
+    label: `${a.label} (${maskAccountId(a.aws_account_id)})`,
+  }));
+  const rangeOptions: { value: TimeRange; label: string }[] = [
+    { value: "7d", label: t("dashboard.chart.range.7d") },
+    { value: "30d", label: t("dashboard.chart.range.30d") },
+    { value: "90d", label: t("dashboard.chart.range.90d") },
+    { value: "365d", label: t("dashboard.chart.range.365d") },
+    { value: "all", label: t("dashboard.chart.range.all") },
+  ];
 
   return (
     <div
       className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-6"
-      data-testid="dashboard-recent-activity"
+      data-testid="dashboard-trend-chart"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
+            {t("dashboard.chart.title")}
+          </h3>
+          <p className="mt-1 text-small text-saw-grey-700 dark:text-saw-beige">
+            {t("dashboard.chart.subtitle")}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          {accounts.length > 1 ? (
+            <Select<string>
+              label={t("dashboard.chart.account_label")}
+              value={accountId ?? ""}
+              options={accountOptions}
+              onChange={(v) => onAccountChange(v)}
+              data-testid="dashboard-trend-account"
+            />
+          ) : null}
+          <Select<TimeRange>
+            label={t("dashboard.chart.range_label")}
+            value={timeRange}
+            options={rangeOptions}
+            onChange={onTimeRangeChange}
+            data-testid="dashboard-trend-range"
+          />
+        </div>
+      </div>
+      <div className="mt-4">
+        {history === null ? (
+          <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+            {t("common.loading")}
+          </p>
+        ) : filtered && filtered.length === 0 ? (
+          <p
+            className="text-small text-saw-grey-600 dark:text-saw-grey-400"
+            data-testid="dashboard-trend-empty"
+          >
+            {t("dashboard.chart.empty")}
+          </p>
+        ) : (
+          <>
+            <LineChart
+              series={series}
+              ariaTitle={t("dashboard.chart.aria_title")}
+              xLabel={t("dashboard.chart.x_label")}
+              yLabel={t("dashboard.chart.y_label")}
+              width={780}
+              height={260}
+            />
+            {/* Series legend — pairs the SVG with explicit labels so
+                color is never the only differentiator. */}
+            <ul
+              className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-saw-grey-700 dark:text-saw-grey-300"
+              data-testid="dashboard-trend-legend"
+            >
+              {series.map((s) => (
+                <li key={s.id} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: s.color }}
+                  />
+                  {s.label}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// PR #86 — Scan history table. Replaces the old "Recent activity"
+// card per the user's spec: "renamed Scan history and shown in a
+// table at the bottom of the page with the scanned environment
+// name, the status, the date of completion, the profile used, and a
+// meatball menu to re-run that same scan, or an option to delete."
+function ScanHistoryTable({
+  scans,
+  accounts,
+  onScansChanged,
+}: {
+  scans: ScanRecord[] | null;
+  accounts: Account[];
+  onScansChanged: () => void;
+}) {
+  const t = useT();
+  const formatError = useIpcError();
+  const toast = useToast();
+  const { open: openScanModal } = useScanModal();
+  const [pendingDelete, setPendingDelete] = useState<ScanRecord | null>(null);
+
+  function rerun(scan: ScanRecord) {
+    const acct = accounts.find((a) => a.aws_account_id === scan.aws_account_id);
+    if (!acct) {
+      toast.error(t("dashboard.scan_history.rerun_account_missing"));
+      return;
+    }
+    // Reuse the global scan modal so the user sees progress + the
+    // modal handles all the auth / scanner-bundle gating.
+    openScanModal({ account: acct, onScanFinished: onScansChanged });
+  }
+
+  async function performDelete(scan: ScanRecord) {
+    try {
+      const impact = await ipc.findingsDeleteScan(scan.scan_id);
+      setPendingDelete(null);
+      toast.success(
+        t("dashboard.scan_history.delete_success").replace(
+          "{count}",
+          String(impact.findings_removed),
+        ),
+      );
+      onScansChanged();
+    } catch (e) {
+      toast.error(formatError(e));
+    }
+  }
+
+  return (
+    <div
+      className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-6"
+      data-testid="dashboard-scan-history"
     >
       <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
-        {t("dashboard.recent_activity.title")}
+        {t("dashboard.scan_history.title")}
       </h3>
-
       {scans === null ? (
         <p className="mt-3 text-small text-saw-grey-600 dark:text-saw-grey-400">
           {t("common.loading")}
         </p>
       ) : scans.length === 0 ? (
         <p
-          className="mt-3 text-small text-saw-grey-600"
-          data-testid="dashboard-recent-activity-empty"
+          className="mt-3 text-small text-saw-grey-600 dark:text-saw-grey-400"
+          data-testid="dashboard-scan-history-empty"
         >
-          {t("dashboard.recent_activity.empty")}
+          {t("dashboard.scan_history.empty")}
         </p>
       ) : (
-        <ul className="mt-3 flex flex-col divide-y divide-saw-grey-100 dark:divide-saw-grey-800">
-          {scans.map((s) => {
-            const acct = accounts.find(
-              (a) => a.aws_account_id === s.aws_account_id,
-            );
-            const label = acct?.label ?? maskAccountId(s.aws_account_id);
-            return (
-              <li
-                key={s.scan_id}
-                className="flex items-center justify-between gap-3 py-3"
-                data-testid="dashboard-recent-activity-row"
-              >
-                <div className="flex flex-col">
-                  <span className="text-small font-medium text-saw-grey-900 dark:text-saw-beige">
-                    {label}
-                  </span>
-                  <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
-                    {formatTimestamp(s.started_at)}
-                  </span>
-                </div>
-                <ScanStatusBadge status={s.status} />
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mt-4 overflow-x-auto">
+          <table className="min-w-full text-small" data-testid="dashboard-scan-history-table">
+            <thead>
+              <tr className="text-left text-xs uppercase tracking-wide text-saw-grey-500 dark:text-saw-grey-400">
+                <th className="pb-2 pr-4 font-medium">
+                  {t("dashboard.scan_history.col.environment")}
+                </th>
+                <th className="pb-2 pr-4 font-medium">
+                  {t("dashboard.scan_history.col.status")}
+                </th>
+                <th className="pb-2 pr-4 font-medium">
+                  {t("dashboard.scan_history.col.completed_at")}
+                </th>
+                <th className="pb-2 pr-4 font-medium">
+                  {t("dashboard.scan_history.col.profile")}
+                </th>
+                <th className="pb-2 font-medium text-right">
+                  {t("dashboard.scan_history.col.actions")}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-saw-grey-100 dark:divide-saw-grey-800">
+              {scans.map((s) => {
+                const acct = accounts.find(
+                  (a) => a.aws_account_id === s.aws_account_id,
+                );
+                const label = acct?.label ?? maskAccountId(s.aws_account_id);
+                const profile = acct?.profile_name ?? "—";
+                const completedAt = s.finished_at ?? s.started_at;
+                return (
+                  <tr
+                    key={s.scan_id}
+                    className="text-saw-grey-900 dark:text-saw-beige"
+                    data-testid="dashboard-scan-history-row"
+                  >
+                    <td className="py-3 pr-4">
+                      <div className="font-medium">{label}</div>
+                      <div className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
+                        {maskAccountId(s.aws_account_id)}
+                      </div>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <ScanStatusBadge status={s.status} />
+                    </td>
+                    <td className="py-3 pr-4">{formatTimestamp(completedAt)}</td>
+                    <td className="py-3 pr-4 font-mono text-xs text-saw-grey-700 dark:text-saw-grey-300">
+                      {profile}
+                    </td>
+                    <td className="py-3 text-right">
+                      <MeatballMenu
+                        triggerTestId={`scan-history-menu-${s.scan_id}`}
+                        items={[
+                          {
+                            label: t("dashboard.scan_history.action.rerun"),
+                            onClick: () => rerun(s),
+                            testId: "rerun",
+                          },
+                          {
+                            label: t("dashboard.scan_history.action.delete"),
+                            onClick: () => setPendingDelete(s),
+                            danger: true,
+                            testId: "delete",
+                          },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
+      <DeleteScanConfirmModal
+        scan={pendingDelete}
+        accounts={accounts}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={performDelete}
+      />
     </div>
+  );
+}
+
+// PR #86 — Type-to-confirm modal for scan deletion. The user must
+// type the literal string "confirm" before the Delete button enables
+// (case-insensitive trim). Matches the explicit-typed-confirmation
+// pattern used elsewhere for destructive actions (e.g. the panic
+// wipe in Settings).
+function DeleteScanConfirmModal({
+  scan,
+  accounts,
+  onClose,
+  onConfirm,
+}: {
+  scan: ScanRecord | null;
+  accounts: Account[];
+  onClose: () => void;
+  onConfirm: (scan: ScanRecord) => Promise<void> | void;
+}) {
+  const t = useT();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (scan) {
+      setText("");
+      setBusy(false);
+    }
+  }, [scan]);
+
+  if (!scan) return null;
+
+  const ready = text.trim().toLowerCase() === "confirm";
+  const acct = accounts.find((a) => a.aws_account_id === scan.aws_account_id);
+  const label = acct?.label ?? maskAccountId(scan.aws_account_id);
+
+  async function go() {
+    if (!ready || !scan) return;
+    setBusy(true);
+    try {
+      await onConfirm(scan);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={true}
+      onClose={onClose}
+      title={t("dashboard.scan_history.delete_modal.title")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy} data-testid="delete-scan-cancel">
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => void go()}
+            disabled={!ready || busy}
+            data-testid="delete-scan-confirm"
+          >
+            {busy
+              ? t("dashboard.scan_history.delete_modal.deleting")
+              : t("dashboard.scan_history.delete_modal.delete")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-small text-saw-grey-800 dark:text-saw-beige">
+        <p>
+          {t("dashboard.scan_history.delete_modal.body")
+            .replace("{environment}", label)
+            .replace("{date}", formatTimestamp(scan.finished_at ?? scan.started_at))}
+        </p>
+        <p className="font-medium text-saw-red">
+          {t("dashboard.scan_history.delete_modal.warning")}
+        </p>
+        <label className="flex flex-col gap-1">
+          <span>{t("dashboard.scan_history.delete_modal.confirm_label")}</span>
+          <input
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="confirm"
+            autoComplete="off"
+            className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
+            data-testid="delete-scan-confirm-input"
+          />
+        </label>
+      </div>
+    </Modal>
   );
 }
 

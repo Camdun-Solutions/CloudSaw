@@ -369,6 +369,17 @@ pub fn findings_delete_scan(scan_id: String) -> Result<DeleteScanImpact, AppErro
     findings::delete_scan(&scan_id).map_err(AppError::from)
 }
 
+/// PR #86 — Per-scan severity counts + remediated delta for the
+/// Dashboard's Findings-over-time chart. `limit` defaults to 20
+/// when caller omits it (clamped to 200 server-side).
+#[tauri::command]
+pub fn findings_history_by_severity(
+    aws_account_id: String,
+    limit: Option<i64>,
+) -> Result<Vec<crate::findings::types::ScanSeverityHistory>, AppError> {
+    findings::history_by_severity(&aws_account_id, limit.unwrap_or(20)).map_err(AppError::from)
+}
+
 // --- Knowledge base & compliance mapping (Contract 08) --------------------
 //
 // Bundled article + mapping reads are synchronous SQLite / in-memory

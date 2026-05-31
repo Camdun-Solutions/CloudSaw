@@ -223,3 +223,26 @@ pub struct DeleteScanImpact {
     pub resources_removed: usize,
     pub findings_updated: usize,
 }
+
+/// PR #86 — One row per scan for the Dashboard's Findings-over-time
+/// chart. Counts are computed per severity; `remediated` is the
+/// number of findings present in the PREVIOUS scan (in started_at
+/// ASC order across the returned window) that are NOT present in
+/// this scan. The first row in the window has `remediated = None`
+/// because there is no previous scan to compare against — the chart
+/// renders the first scan's remediated series as undefined for that
+/// X tick.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanSeverityHistory {
+    pub scan_id: String,
+    pub aws_account_id: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub status: String,
+    pub critical: i64,
+    pub high: i64,
+    pub medium: i64,
+    pub low: i64,
+    pub informational: i64,
+    pub remediated: Option<i64>,
+}

@@ -104,6 +104,7 @@ pub fn run() {
             ipc::findings_list_scans,
             ipc::findings_get_scan,
             ipc::findings_delete_scan,
+            ipc::findings_history_by_severity,
             ipc::kb_get_article,
             ipc::kb_list_articles,
             ipc::kb_get_control_mappings,

@@ -2405,28 +2405,34 @@ function AiSampleRequestSection() {
   }
 
   return (
+    // PR #86 — Show/Hide control is absolute-positioned top-right of
+    // the panel. The previous layout sat the control inline beside
+    // the description paragraph, which made the subtitle wrap THROUGH
+    // the control text on narrow widths (long descriptions overlapped
+    // the chip). Absolute positioning keeps the description free to
+    // span the panel width while the chip stays visually anchored.
     <div
-      className="mt-6 rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
+      className="mt-6 relative rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black p-4"
       data-testid="ai-sample-request"
     >
       <button
         type="button"
-        className="flex w-full items-center justify-between text-left"
         onClick={toggle}
         aria-expanded={open}
+        aria-label={open ? t("ai.sample.hide") : t("ai.sample.show")}
+        className="absolute right-3 top-3 rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1 text-xs font-medium text-saw-grey-700 dark:text-saw-beige hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-saw-orange"
+        data-testid="ai-sample-toggle"
       >
-        <div>
-          <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
-            {t("ai.sample.title")}
-          </h3>
-          <p className="mt-1 text-small text-saw-grey-700 dark:text-saw-beige">
-            {t("ai.sample.subtitle")}
-          </p>
-        </div>
-        <span className="text-small text-saw-grey-600 dark:text-saw-grey-400">
-          {open ? t("ai.sample.hide") : t("ai.sample.show")}
-        </span>
+        {open ? t("ai.sample.hide") : t("ai.sample.show")}
       </button>
+      <div className="pr-20">
+        <h3 className="text-h3 font-semibold text-saw-grey-900 dark:text-saw-beige">
+          {t("ai.sample.title")}
+        </h3>
+        <p className="mt-1 text-small text-saw-grey-700 dark:text-saw-beige">
+          {t("ai.sample.subtitle")}
+        </p>
+      </div>
       {open ? (
         <div className="mt-4 flex flex-col gap-3">
           {busy ? (

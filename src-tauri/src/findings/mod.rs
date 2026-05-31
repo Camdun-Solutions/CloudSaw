@@ -133,6 +133,18 @@ pub fn delete_scan(scan_id: &str) -> Result<DeleteScanImpact, FindingsError> {
     storage::delete_scan_cascade(scan_id)
 }
 
+/// PR #86 — Per-scan severity counts + remediated delta for the
+/// Dashboard's Findings-over-time chart. Returns the most recent
+/// `limit` scans for the account in ASCENDING `started_at` order
+/// (oldest-first) so the chart's X axis reads naturally and the
+/// remediated delta lines up against the previous tick.
+pub fn history_by_severity(
+    aws_account_id: &str,
+    limit: i64,
+) -> Result<Vec<types::ScanSeverityHistory>, FindingsError> {
+    storage::history_by_severity(aws_account_id, limit)
+}
+
 /// Best-effort EXPLAIN QUERY PLAN inspector for the severity-filtered
 /// list query. Used by the QA contract to assert the query is
 /// index-backed (Contract 07 §Acceptance Criteria + QA §Security Check).

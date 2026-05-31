@@ -418,12 +418,14 @@ export default function Findings({ initialTarget }: Props) {
       <section className="mx-auto max-w-7xl px-8 py-8">
         {(() => {
           // PR #67: Findings empty-state restructure.
-          //
-          // "Universe-empty" means the user has nothing to show yet:
-          // no accounts, OR no scans across any account, OR no
-          // findings on the selected scan. In all three cases we
-          // collapse to a single card with the "Scan now" CTA —
-          // filters/pickers add no value with nothing to filter.
+          // PR #86: split the "no findings on this scan" case out of
+          // the universe-empty bucket. Picking a failed scan used to
+          // collapse the whole page to the universe-empty card, which
+          // hid the scan picker the user needed to switch to another
+          // scan. Now only no-accounts / no-scans-anywhere fall into
+          // the universe-empty card; "this scan has zero findings"
+          // renders inside the list area with the pickers + filters
+          // still visible.
           //
           // While the initial loads are in flight (accounts === null,
           // or scans still null after accounts arrived) the page
@@ -434,8 +436,7 @@ export default function Findings({ initialTarget }: Props) {
           const universeEmpty =
             !isInitialLoading &&
             (accounts!.length === 0 ||
-              (scans !== null && scans.length === 0) ||
-              (findings !== null && findings.length === 0));
+              (scans !== null && scans.length === 0));
 
           if (isInitialLoading) {
             // Silent — only show a message when we're truly waiting
@@ -530,12 +531,33 @@ export default function Findings({ initialTarget }: Props) {
                 </p>
               ) : null}
 
-              {/* Per-service collapsible groups. */}
+              {/* Per-service collapsible groups. PR #86 — when the
+                  selected scan returned zero findings (failed run, or
+                  a healthy environment) render a contained "no
+                  findings available for this scan" box inside the
+                  list area instead of replacing the whole page. The
+                  scan picker above stays interactive so the user can
+                  switch to another scan without losing context.
+                  When the filter set narrows away every finding from
+                  a scan that DID produce findings, show the existing
+                  "matches your filters" empty state. */}
               <div className="mt-6 flex flex-col gap-3" data-testid="findings-groups">
                 {findings === null ? (
                   <p className="text-body text-saw-grey-600">
                     {t("common.loading")}
                   </p>
+                ) : findings.length === 0 ? (
+                  <div
+                    className="rounded-card border border-dashed border-saw-grey-300 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-6 py-8 text-center"
+                    data-testid="findings-scan-empty"
+                  >
+                    <p className="text-body font-medium text-saw-grey-900 dark:text-saw-beige">
+                      {t("findings.empty.scan_no_findings.title")}
+                    </p>
+                    <p className="mt-1 text-small text-saw-grey-600 dark:text-saw-grey-400">
+                      {t("findings.empty.scan_no_findings.body")}
+                    </p>
+                  </div>
                 ) : grouped.length === 0 ? (
                   <EmptyState
                     title={t("findings.empty.no_findings.title")}
