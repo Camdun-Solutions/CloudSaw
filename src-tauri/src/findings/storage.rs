@@ -18,7 +18,7 @@ use super::error::FindingsError;
 use super::parser::{finding_id_for, ParsedFinding, ParsedScoutOutput};
 use super::types::{
     DeleteScanImpact, Finding, FindingDetail, FindingResource, FindingStatus, FindingsFilter,
-    ParseSummary, Severity,
+    ParseSummary, ScanSeverityHistory, Severity,
 };
 use crate::db::paths::app_data_dir;
 use crate::scanner::types::{ScanRecord, ScanStatus};
@@ -776,6 +776,128 @@ fn row_to_scan_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScanRecord> {
         role_session_name,
         truncated: truncated != 0,
     })
+}
+
+/// PR #86 — Per-scan severity counts + a remediated delta for the
+/// Dashboard's Findings-over-time chart. Returns up to `limit` most
+/// recent scans for the account, ordered ASCENDING by `started_at`
+/// so the chart's X axis reads left-to-right oldest-to-newest with
+/// `remediated` lining up naturally as scan[N].remediated =
+/// |findings(scan[N-1]) \ findings(scan[N])|.
+///
+/// The query joins scan_findings with findings to bucket each
+/// finding_id by severity per scan. Caps at 200 scans to keep the
+/// in-memory delta computation bounded — Dashboard surfaces only
+/// ~20 anyway.
+pub fn history_by_severity(
+    aws_account_id: &str,
+    limit: i64,
+) -> Result<Vec<ScanSeverityHistory>, FindingsError> {
+    let limit = limit.clamp(1, 200);
+    let conn = open()?;
+    // 1) Pull the scan window (newest first → reverse to ASC).
+    let scans = list_scans_for_account(aws_account_id, limit)?;
+    let mut scans: Vec<ScanRecord> = scans.into_iter().collect();
+    scans.reverse(); // oldest-first for the chart's left-to-right read
+
+    if scans.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // 2) For each scan, pull its set of (finding_id, severity).
+    let mut stmt = conn.prepare(
+        "SELECT f.finding_id, f.severity
+           FROM scan_findings sf
+           JOIN findings f ON f.finding_id = sf.finding_id
+          WHERE sf.scan_id = ?1",
+    )?;
+
+    // Internal-only intermediate type: one row per scan with its
+    // findings list pre-resolved to (id, severity). Factored into a
+    // named struct so clippy's `type_complexity` lint stays happy.
+    struct PerScan {
+        scan_id: String,
+        started_at: String,
+        finished_at: Option<String>,
+        status: String,
+        findings: Vec<(String, Severity)>,
+    }
+
+    let mut per_scan: Vec<PerScan> = Vec::with_capacity(scans.len());
+    for scan in &scans {
+        let rows = stmt.query_map(params![scan.scan_id], |row| {
+            let fid: String = row.get(0)?;
+            let sev_str: String = row.get(1)?;
+            let sev = Severity::from_storage(&sev_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "unknown severity",
+                    )),
+                )
+            })?;
+            Ok((fid, sev))
+        })?;
+        let mut findings = Vec::new();
+        for r in rows {
+            findings.push(r?);
+        }
+        per_scan.push(PerScan {
+            scan_id: scan.scan_id.clone(),
+            started_at: scan.started_at.to_rfc3339(),
+            finished_at: scan.finished_at.map(|t| t.to_rfc3339()),
+            status: scan.status.as_str().to_string(),
+            findings,
+        });
+    }
+
+    // 3) Build the output rows, computing remediated as the
+    //    set-difference of the previous scan's finding_id set vs
+    //    the current scan's. None for the first row.
+    let mut out = Vec::with_capacity(per_scan.len());
+    let mut prev_ids: Option<std::collections::BTreeSet<String>> = None;
+    for (i, row) in per_scan.into_iter().enumerate() {
+        let mut critical = 0i64;
+        let mut high = 0i64;
+        let mut medium = 0i64;
+        let mut low = 0i64;
+        let mut informational = 0i64;
+        let mut ids = std::collections::BTreeSet::new();
+        for (fid, sev) in &row.findings {
+            match sev {
+                Severity::Critical => critical += 1,
+                Severity::High => high += 1,
+                Severity::Medium => medium += 1,
+                Severity::Low => low += 1,
+                Severity::Informational => informational += 1,
+            }
+            ids.insert(fid.clone());
+        }
+        let remediated = if i == 0 {
+            None
+        } else {
+            prev_ids
+                .as_ref()
+                .map(|prev| prev.difference(&ids).count() as i64)
+        };
+        prev_ids = Some(ids);
+        out.push(ScanSeverityHistory {
+            scan_id: row.scan_id,
+            aws_account_id: aws_account_id.to_string(),
+            started_at: row.started_at,
+            finished_at: row.finished_at,
+            status: row.status,
+            critical,
+            high,
+            medium,
+            low,
+            informational,
+            remediated,
+        });
+    }
+    Ok(out)
 }
 
 fn row_to_finding(row: &rusqlite::Row<'_>) -> rusqlite::Result<Finding> {

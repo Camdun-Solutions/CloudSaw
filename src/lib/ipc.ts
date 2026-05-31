@@ -218,6 +218,25 @@ export type ScanRecord = {
   truncated: boolean;
 };
 
+/** PR #86 — One row per scan in the Dashboard's Findings-over-time
+ *  chart. Counts per severity + a `remediated` delta (findings
+ *  present in the previous scan that are not present in this scan).
+ *  `remediated` is `null` for the first scan in the window — there
+ *  is no previous scan to compare against. */
+export type ScanSeverityHistory = {
+  scan_id: string;
+  aws_account_id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  informational: number;
+  remediated: number | null;
+};
+
 /** Terminal states for which the UI no longer polls `scan_status`. */
 export const TERMINAL_SCAN_STATUSES: ReadonlySet<ScanStatus> = new Set([
   "complete",
@@ -1021,6 +1040,35 @@ export const ipc = {
   /** A single scan record, looked up by scan_id. */
   findingsGetScan(scanId: string): Promise<ScanRecord> {
     return invoke<ScanRecord>("findings_get_scan", { scanId });
+  },
+
+  /** PR #86 — Cascade-delete a scan: removes the scan row, its
+   *  scan_findings join entries, and any findings observed only in
+   *  this scan (with their resources). Findings observed in other
+   *  scans survive but are removed from the join. Returns counts
+   *  the UI can surface in a "successfully deleted N findings" toast. */
+  findingsDeleteScan(scanId: string): Promise<{
+    scan_id: string;
+    findings_removed: number;
+    resources_removed: number;
+    findings_updated: number;
+  }> {
+    return invoke("findings_delete_scan", { scanId });
+  },
+
+  /** PR #86 — Per-scan severity counts + remediated delta for the
+   *  Dashboard's Findings-over-time chart. Returns the most recent
+   *  `limit` scans for the account in ASCENDING `started_at` order
+   *  (oldest-first) so the chart reads naturally left-to-right.
+   *  `remediated` is `null` for the first scan in the window. */
+  findingsHistoryBySeverity(
+    awsAccountId: string,
+    limit?: number,
+  ): Promise<ScanSeverityHistory[]> {
+    return invoke<ScanSeverityHistory[]>("findings_history_by_severity", {
+      awsAccountId,
+      limit: limit ?? null,
+    });
   },
 
   // --- Knowledge base & compliance mappings ---------------------------
