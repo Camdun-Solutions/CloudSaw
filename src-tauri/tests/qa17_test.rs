@@ -26,7 +26,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloudsaw_lib::keychain::{
     self, CredentialStore, InMemoryStore, KeyringStore, GITHUB_PAT_ACCOUNT, GITHUB_PAT_SERVICE,
-    LLM_KEY_ACCOUNT_ANTHROPIC, LLM_KEY_ACCOUNT_GEMINI, LLM_KEY_ACCOUNT_OPENAI, LLM_KEY_SERVICE,
+    LLM_KEY_ACCOUNT_ANTHROPIC, LLM_KEY_ACCOUNT_GEMINI, LLM_KEY_ACCOUNT_OPENAI,
+    LLM_KEY_ACCOUNT_OPENROUTER, LLM_KEY_SERVICE,
 };
 
 fn env_lock() -> &'static Mutex<()> {
@@ -89,7 +90,10 @@ fn happy_delete_all_empties_the_store_and_counts_outcomes() {
         .unwrap();
     let result = store.delete_all();
     assert_eq!(result.removed, 3);
-    assert_eq!(result.not_present, 1);
+    // PR #88 — REGISTRY gained an OpenRouter slot, so the
+    // not-present count is now 2 (github_pat + openrouter, neither
+    // populated above) instead of the pre-#88 count of 1.
+    assert_eq!(result.not_present, 2);
     assert_eq!(result.failed, 0);
     // Store is empty afterwards.
     assert!(store.is_empty());
@@ -166,13 +170,15 @@ fn happy_wipe_all_empties_every_registered_entry_via_the_installed_store() {
     // PR #77 — populate the GitHub PAT + all three LLM provider
     // slots (Anthropic, OpenAI, Gemini) so the registry-iteration
     // walk in wipe_all reaches every entry.
+    // PR #88 — also populate the OpenRouter slot added to REGISTRY.
     keychain::set(GITHUB_PAT_SERVICE, GITHUB_PAT_ACCOUNT, "pat").unwrap();
     keychain::set(LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_ANTHROPIC, "ant").unwrap();
     keychain::set(LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_OPENAI, "oai").unwrap();
     keychain::set(LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_GEMINI, "gem").unwrap();
-    assert_eq!(handle.len(), 4);
+    keychain::set(LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_OPENROUTER, "orr").unwrap();
+    assert_eq!(handle.len(), 5);
     let result = keychain::wipe_all();
-    assert_eq!(result.removed, 4);
+    assert_eq!(result.removed, 5);
     assert_eq!(result.not_present, 0);
     assert_eq!(result.failed, 0);
     assert!(handle.is_empty());

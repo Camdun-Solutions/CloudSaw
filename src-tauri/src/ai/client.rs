@@ -32,6 +32,13 @@ const OPENAI_API: &str = "https://api.openai.com/v1/chat/completions";
 // AI Studio convention; the HTTP body shape is documented at
 // https://ai.google.dev/api/generate-content.
 const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+// PR #88 — OpenRouter. OpenAI-compatible API at this URL; the
+// request body matches OpenAI's `chat/completions` schema verbatim,
+// so the OpenRouter transport simply re-uses `send_openai_compatible`
+// with a different endpoint + the OpenRouter-specific HTTP-Referer /
+// X-Title attribution headers OpenRouter requests in their docs
+// (https://openrouter.ai/docs#requests).
+const OPENROUTER_API: &str = "https://openrouter.ai/api/v1/chat/completions";
 
 /// Transport abstraction used by tests. Production code goes through
 /// `ReqwestTransport`. The transport receives the EXACT bytes built by
@@ -48,6 +55,7 @@ impl Transport for ReqwestTransport {
             Provider::Anthropic => send_anthropic(preview, token),
             Provider::Openai => send_openai(preview, token),
             Provider::Gemini => send_gemini(preview, token),
+            Provider::OpenRouter => send_openrouter(preview, token),
         }
     }
 }
@@ -237,6 +245,71 @@ fn send_openai(preview: &AiRequestPreview, token: &str) -> Result<AiSuggestion, 
         .unwrap_or((None, None));
     Ok(AiSuggestion {
         provider: Provider::Openai,
+        model: body.model,
+        generated_at: Utc::now(),
+        suggestion_markdown: text,
+        usage_input_tokens: input_tokens,
+        usage_output_tokens: output_tokens,
+    })
+}
+
+/// PR #88 — OpenRouter transport. OpenRouter is an OpenAI-compatible
+/// router (same request body shape, same response shape, same
+/// `Authorization: Bearer …` auth) that fans out to ~100 different
+/// models. The only behavioral difference vs `send_openai` is the
+/// endpoint URL and the two attribution headers OpenRouter recommends
+/// in their docs (`HTTP-Referer` + `X-Title`) so usage is traceable
+/// to CloudSaw in their dashboard.
+fn send_openrouter(preview: &AiRequestPreview, token: &str) -> Result<AiSuggestion, AiError> {
+    let client = build_http_client()?;
+    let req = OpenaiRequest {
+        model: &preview.model,
+        max_tokens: 1024,
+        messages: vec![
+            OpenaiMessage {
+                role: "system",
+                content: &preview.system_prompt,
+            },
+            OpenaiMessage {
+                role: "user",
+                content: &preview.user_message,
+            },
+        ],
+    };
+    let resp = client
+        .post(OPENROUTER_API)
+        .bearer_auth(token)
+        .header("content-type", "application/json")
+        // OpenRouter attribution headers — non-authoritative but
+        // requested by the provider so calls show up in their
+        // dashboard against the right app.
+        .header(
+            "HTTP-Referer",
+            "https://github.com/Camdun-Solutions/CloudSaw",
+        )
+        .header("X-Title", "CloudSaw")
+        .json(&req)
+        .send()
+        .map_err(|_| AiError::Network)?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.bytes().map(|b| b.to_vec()).unwrap_or_default();
+        return Err(map_response_error(status.as_u16(), body));
+    }
+    let body: OpenaiResponse = resp.json().map_err(|_| AiError::Server(status.as_u16()))?;
+    let text = body
+        .choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content)
+        .unwrap_or_default();
+    let (input_tokens, output_tokens) = body
+        .usage
+        .map(|u| (u.prompt_tokens, u.completion_tokens))
+        .unwrap_or((None, None));
+    Ok(AiSuggestion {
+        provider: Provider::OpenRouter,
         model: body.model,
         generated_at: Utc::now(),
         suggestion_markdown: text,

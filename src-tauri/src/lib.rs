@@ -11,6 +11,7 @@ pub mod deletion;
 pub mod errors;
 pub mod eventlog;
 pub mod findings;
+pub mod general;
 pub mod github;
 pub mod ipc;
 pub mod keychain;
@@ -66,6 +67,8 @@ pub fn run() {
         .manage(session)
         .invoke_handler(tauri::generate_handler![
             ipc::app_version,
+            ipc::general_get_settings,
+            ipc::general_set_settings,
             ipc::applock_get_state,
             ipc::applock_set_master_password,
             ipc::applock_unlock,

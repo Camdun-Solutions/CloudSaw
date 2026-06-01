@@ -925,6 +925,7 @@ export function AiQuickSetupModal({
             { value: "anthropic", label: t("ai.provider.anthropic") },
             { value: "openai", label: t("ai.provider.openai") },
             { value: "gemini", label: t("ai.provider.gemini") },
+            { value: "openrouter", label: t("ai.provider.openrouter") },
           ]}
           onChange={setProviderType}
           data-testid="ai-quick-setup-type"

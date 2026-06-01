@@ -135,6 +135,7 @@ fn provider_str(p: Provider) -> &'static str {
         Provider::Anthropic => "anthropic",
         Provider::Openai => "openai",
         Provider::Gemini => "gemini",
+        Provider::OpenRouter => "openrouter",
     }
 }
 
@@ -143,6 +144,7 @@ fn provider_from_str(s: &str) -> Option<Provider> {
         "anthropic" => Some(Provider::Anthropic),
         "openai" => Some(Provider::Openai),
         "gemini" => Some(Provider::Gemini),
+        "openrouter" => Some(Provider::OpenRouter),
         _ => None,
     }
 }

@@ -13,7 +13,7 @@ use super::error::AiError;
 use super::types::Provider;
 use crate::keychain::{
     self, LLM_KEY_ACCOUNT_ANTHROPIC, LLM_KEY_ACCOUNT_GEMINI, LLM_KEY_ACCOUNT_OPENAI,
-    LLM_KEY_SERVICE,
+    LLM_KEY_ACCOUNT_OPENROUTER, LLM_KEY_SERVICE,
 };
 
 fn account_for(provider: Provider) -> &'static str {
@@ -21,6 +21,7 @@ fn account_for(provider: Provider) -> &'static str {
         Provider::Anthropic => LLM_KEY_ACCOUNT_ANTHROPIC,
         Provider::Openai => LLM_KEY_ACCOUNT_OPENAI,
         Provider::Gemini => LLM_KEY_ACCOUNT_GEMINI,
+        Provider::OpenRouter => LLM_KEY_ACCOUNT_OPENROUTER,
     }
 }
 
@@ -49,7 +50,8 @@ pub fn clear(provider: Provider) -> Result<(), AiError> {
 pub fn has_any() -> Result<bool, AiError> {
     Ok(get(Provider::Anthropic)?.is_some()
         || get(Provider::Openai)?.is_some()
-        || get(Provider::Gemini)?.is_some())
+        || get(Provider::Gemini)?.is_some()
+        || get(Provider::OpenRouter)?.is_some())
 }
 
 pub fn has(provider: Provider) -> Result<bool, AiError> {
@@ -112,6 +114,11 @@ pub fn looks_like_key(provider: Provider, s: &str) -> bool {
         // hard-coding the exact length, in case Google rotates the
         // format.
         Provider::Gemini => s.starts_with("AIza"),
+        // PR #88 — OpenRouter issues keys with `sk-or-…` prefix
+        // (and historically `sk-or-v1-…` for v1 keys). The shape
+        // gate stays lax so the network layer is the authority on
+        // "key works."
+        Provider::OpenRouter => s.starts_with("sk-or-") || s.starts_with("sk-"),
     }
 }
 

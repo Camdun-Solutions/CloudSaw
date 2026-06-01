@@ -51,6 +51,7 @@ import { useLock } from "@/stores/lock";
  *  stable strings so a future PR can wire deep-linking via URL
  *  hash / route sub-path. */
 export type SettingsSection =
+  | "general"
   | "app_lock"
   | "accounts"
   | "appearance"
@@ -65,6 +66,11 @@ export type SettingsSection =
   | "panic";
 
 const SECTION_ORDER: SettingsSection[] = [
+  // PR #88 — General sits first per the user spec ("General tab
+  // added to the top of the settings tabs"). Hosts the display name
+  // + contact email that drive the dashboard greeting and the
+  // Account Info card.
+  "general",
   "app_lock",
   "accounts",
   // PR #57: Light/Dark theme switcher. Placed near the top of the
@@ -151,7 +157,7 @@ export default function Settings({
   // top-of-page section). A future PR will wire deep-linking
   // from the parent route's sub-path.
   const [activeSection, setActiveSection] =
-    useState<SettingsSection>(initialSection ?? "app_lock");
+    useState<SettingsSection>(initialSection ?? "general");
 
   // Re-apply the deep-link target whenever the parent re-targets,
   // even if the section value is unchanged from the previous call.
@@ -212,6 +218,7 @@ export default function Settings({
   // Each section's nav label uses the i18n keys added in PR #48.
   // English defaults are short enough to fit a 224px-wide sidebar.
   const sectionLabels: Record<SettingsSection, string> = {
+    general: t("settings.nav.general"),
     app_lock: t("settings.nav.app_lock"),
     accounts: t("settings.nav.accounts"),
     appearance: t("settings.nav.appearance"),
@@ -303,6 +310,7 @@ export default function Settings({
             and stacked panels still breathe. */}
         <div className="min-w-0 flex-1 space-y-6" data-testid="settings-panel">
 
+      {activeSection === "general" && <GeneralSection />}
       {activeSection === "app_lock" && (
       <section
         data-testid="settings-section-app_lock"
@@ -460,6 +468,113 @@ type UpdateCheckResult =
  *  underlying helper (`lib/scanNotifications.ts`) handles
  *  permission prompts on first send; this section just exposes the
  *  user-controlled opt-in. */
+/** PR #88: Settings → General — display name + contact email.
+ *  Routes through the new `general_get_settings` / `general_set_settings`
+ *  IPC pair. The values surface on the Dashboard's greeting + the
+ *  Account Info card. Free-form; the storage layer trims + caps. */
+function GeneralSection() {
+  const t = useT();
+  const formatError = useIpcError();
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc
+      .generalGetSettings()
+      .then((s) => {
+        if (cancelled) return;
+        setName(s.name);
+        setContactEmail(s.contact_email);
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(formatError(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [formatError]);
+
+  async function save() {
+    setErr(null);
+    setBusy(true);
+    try {
+      await ipc.generalSetSettings({ name, contact_email: contactEmail });
+      toast.success(t("toast.general_settings_saved"));
+    } catch (e) {
+      setErr(formatError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!loaded) return null;
+
+  return (
+    <section
+      className="flex flex-col gap-4 rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-6"
+      data-testid="settings-section-general"
+    >
+      <h2 className="text-h2 font-semibold text-saw-grey-900 dark:text-saw-beige">
+        {t("settings.general.title")}
+      </h2>
+      <p className="text-small text-saw-grey-700 dark:text-saw-beige">
+        {t("settings.general.subtitle")}
+      </p>
+      <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-beige">
+        <span>{t("settings.general.name.label")}</span>
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 120))}
+          maxLength={120}
+          placeholder={t("settings.general.name.placeholder")}
+          className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+          data-testid="settings-general-name"
+        />
+        <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
+          {t("settings.general.name.hint")}
+        </span>
+      </label>
+      <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-beige">
+        <span>{t("settings.general.contact_email.label")}</span>
+        <input
+          type="email"
+          value={contactEmail}
+          onChange={(e) => setContactEmail(e.target.value.slice(0, 254))}
+          maxLength={254}
+          placeholder={t("settings.general.contact_email.placeholder")}
+          className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+          data-testid="settings-general-contact-email"
+        />
+        <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
+          {t("settings.general.contact_email.hint")}
+        </span>
+      </label>
+      {err ? (
+        <p role="alert" className="text-small text-saw-red">
+          {err}
+        </p>
+      ) : null}
+      <div>
+        <Button
+          variant="primary"
+          onClick={() => void save()}
+          disabled={busy}
+          data-testid="settings-general-save"
+        >
+          {busy ? t("common.saving") : t("common.save")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 /** PR #57: Settings → Appearance — Light / Dark / Match system. The
  *  hook handles persistence + applying the `dark` class to <html>;
  *  this component just owns the radio surface. */
@@ -1600,6 +1715,8 @@ function keyPlaceholderFor(
       return t("ai.key.placeholder_openai");
     case "gemini":
       return t("ai.key.placeholder_gemini");
+    case "openrouter":
+      return t("ai.key.placeholder_openrouter");
   }
 }
 
@@ -1686,6 +1803,7 @@ function AddProviderModal({
             { value: "anthropic", label: t("ai.provider.anthropic") },
             { value: "openai", label: t("ai.provider.openai") },
             { value: "gemini", label: t("ai.provider.gemini") },
+            { value: "openrouter", label: t("ai.provider.openrouter") },
           ]}
           onChange={setProviderType}
           data-testid="ai-provider-add-type"

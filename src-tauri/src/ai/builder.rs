@@ -50,6 +50,12 @@ const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-mini";
 // in the v1beta API surface; same scale and latency posture as
 // Anthropic Haiku / OpenAI gpt-4o-mini.
 const GEMINI_DEFAULT_MODEL: &str = "gemini-2.0-flash";
+// PR #88 — OpenRouter default. Picked Anthropic Haiku (3.5) via
+// OpenRouter's vendor-slug naming since it's their cheapest
+// general-purpose model and matches the same tier the Anthropic
+// direct path already defaults to. The user can swap models in
+// OpenRouter's dashboard or set a different slug if they want.
+const OPENROUTER_DEFAULT_MODEL: &str = "anthropic/claude-3.5-haiku";
 
 /// Build the preview the UI must show to the user. The result is the
 /// EXACT payload that would be sent to the provider — there is no
@@ -90,6 +96,7 @@ pub fn build_preview(
         Provider::Anthropic => ANTHROPIC_DEFAULT_MODEL,
         Provider::Openai => OPENAI_DEFAULT_MODEL,
         Provider::Gemini => GEMINI_DEFAULT_MODEL,
+        Provider::OpenRouter => OPENROUTER_DEFAULT_MODEL,
     };
 
     Ok(AiRequestPreview {

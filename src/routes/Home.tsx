@@ -47,6 +47,7 @@ import {
   type Account,
   type AiSettings as AiSettingsT,
   type Finding,
+  type GeneralSettings,
   type GithubSettings,
   type ProviderRecord,
   type ScanRecord,
@@ -112,6 +113,10 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [recentScans, setRecentScans] = useState<ScanRecord[] | null>(null);
   const [topFindings, setTopFindings] = useState<Finding[] | null>(null);
+  // PR #88 — General settings (display name + contact email) drives
+  // the page greeting AND seeds the Account Info card so the user
+  // can verify their account-level info at a glance.
+  const [general, setGeneral] = useState<GeneralSettings | null>(null);
   const [latestScan, setLatestScan] = useState<ScanRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // PR #86 — Dashboard now scopes the trend chart + scan history to
@@ -127,11 +132,13 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
     setLoadError(null);
     try {
       // 1. Accounts. If none, both downstream queries become empty.
-      const [acctList, activeAcctId] = await Promise.all([
+      const [acctList, activeAcctId, gen] = await Promise.all([
         ipc.accountsList(),
         ipc.accountsGetActive(),
+        ipc.generalGetSettings(),
       ]);
       setAccounts(acctList);
+      setGeneral(gen);
 
       if (acctList.length === 0) {
         setRecentScans([]);
@@ -249,7 +256,16 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
           <Logo size="sm" />
           <div className="flex flex-col">
             <h1 className="text-h2 font-semibold tracking-tight">
-              {t("dashboard.welcome.title")}
+              {/* PR #88 — Greet the user by name when General →
+                  Display name is set; fall back to the generic
+                  "Welcome to CloudSaw" otherwise so brand-new users
+                  see a friendly title before they configure anything. */}
+              {general?.name?.trim()
+                ? t("dashboard.welcome.title_named").replace(
+                    "{name}",
+                    general.name.trim(),
+                  )
+                : t("dashboard.welcome.title")}
             </h1>
             <p className="text-small text-saw-grey-500 dark:text-saw-grey-400">{t("app.tagline")}</p>
           </div>
@@ -1041,6 +1057,11 @@ function AccountInfoCard({
   const [github, setGithub] = useState<GithubSettings | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettingsT | null>(null);
   const [providers, setProviders] = useState<ProviderRecord[]>([]);
+  // PR #88 — General settings (name + contact email) drive the three
+  // new rows at the top of the card. Compliance pills come from the
+  // existing BusinessContext, NOT the General section, because they
+  // affect the AI request payload + the per-finding compliance map.
+  const [general, setGeneral] = useState<GeneralSettings | null>(null);
 
   // Modal flags. Only one opens at a time.
   const [ghOpen, setGhOpen] = useState(false);
@@ -1049,16 +1070,18 @@ function AccountInfoCard({
 
   const reload = useCallback(async () => {
     try {
-      const [active, gh, ai, plist] = await Promise.all([
+      const [active, gh, ai, plist, gen] = await Promise.all([
         ipc.accountsGetActive(),
         ipc.githubGetSettings(),
         ipc.aiGetSettings(),
         ipc.aiListProviders(),
+        ipc.generalGetSettings(),
       ]);
       setActiveAccountId(active);
       setGithub(gh);
       setAiSettings(ai);
       setProviders(plist);
+      setGeneral(gen);
     } catch (e) {
       toast.error(formatError(e));
     }
@@ -1087,6 +1110,47 @@ function AccountInfoCard({
         {t("dashboard.account_info.title")}
       </h3>
       <ul className="mt-4 flex flex-col divide-y divide-saw-grey-100 dark:divide-saw-grey-800">
+        {/* PR #88 — Name + contact email + compliance pills sit
+            above the AWS profile row per the user spec. Name +
+            email are configured in Settings → General; the
+            compliance list is in Settings → AI → Business Context
+            (we DO NOT duplicate that authoring surface here). */}
+        <AccountInfoRow
+          label={t("dashboard.account_info.name.label")}
+          value={general?.name?.trim() ? general.name.trim() : null}
+          notConfiguredText={t("dashboard.account_info.name.not_configured")}
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={onOpenSettings}
+          testId="name"
+        />
+        <AccountInfoRow
+          label={t("dashboard.account_info.contact_email.label")}
+          value={
+            general?.contact_email?.trim()
+              ? general.contact_email.trim()
+              : null
+          }
+          notConfiguredText={t(
+            "dashboard.account_info.contact_email.not_configured",
+          )}
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={onOpenSettings}
+          testId="contact-email"
+        />
+        <AccountInfoRow
+          label={t("dashboard.account_info.compliance.label")}
+          value={
+            (aiSettings?.context.compliance.length ?? 0) > 0
+              ? aiSettings!.context.compliance.join(" · ")
+              : null
+          }
+          notConfiguredText={t(
+            "dashboard.account_info.compliance.not_configured",
+          )}
+          configureLabel={t("dashboard.account_info.configure")}
+          onConfigure={onOpenSettings}
+          testId="compliance"
+        />
         {/* AWS profile */}
         <AccountInfoRow
           label={t("dashboard.account_info.aws_profile.label")}
