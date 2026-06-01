@@ -980,6 +980,8 @@
   "onboarding.step.language.fr": "Français (French)",
   "onboarding.step.language.zh": "中文 (Chinese)",
   "onboarding.step.language.cta": "Enregistrer et continuer",
+  "onboarding.step.language.profile.heading": "Parlez-nous de vous (optionnel)",
+  "onboarding.step.language.profile.body": "Utilisé pour personnaliser le message d'accueil du tableau de bord et pré-remplir les intégrations sortantes. Les deux champs restent sur cet appareil — ils ne sont PAS transmis ailleurs tant que vous ne configurez pas une intégration qui les utilise.",
   "onboarding.step.password.title": "Définis un mot de passe maître",
   "onboarding.step.password.body": "The master password locks the app window. It is NOT an encryption key for your data on disk — use full-disk encryption (FileVault, BitLocker, LUKS) to protect against device theft. You can change or recover it later from Paramètres.",
   "onboarding.step.password.cta": "Définir le mot de passe et continuer",

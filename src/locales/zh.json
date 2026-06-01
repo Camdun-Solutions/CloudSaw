@@ -980,6 +980,8 @@
   "onboarding.step.language.fr": "Français (French)",
   "onboarding.step.language.zh": "中文 (Chinese)",
   "onboarding.step.language.cta": "保存并继续",
+  "onboarding.step.language.profile.heading": "介绍一下您自己（可选）",
+  "onboarding.step.language.profile.body": "用于个性化仪表盘问候语并预填出站集成。两个字段都仅保存在本机——除非您配置使用它们的集成，否则不会发送到任何地方。",
   "onboarding.step.password.title": "设置主密码",
   "onboarding.step.password.body": "The master password locks the app window. It is NOT an encryption key for your data on disk — use full-disk encryption (FileVault, BitLocker, LUKS) to protect against device theft. You can change or recover it later from 设置.",
   "onboarding.step.password.cta": "设置密码并继续",
