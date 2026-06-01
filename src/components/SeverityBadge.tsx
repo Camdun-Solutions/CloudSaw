@@ -51,14 +51,22 @@ const TONES: Record<Severity, Tone> = {
     glyph: "bg-saw-orange",
   },
   low: {
+    // PR #87 — Low moves from saw-gold (amber, easily confused
+    // with medium's saw-orange) to saw-yellow so the band reads
+    // as visibly distinct in the badge stack and on the trend
+    // chart.
     wrapper:
-      "bg-saw-gold/10 text-saw-grey-900 dark:text-saw-beige border border-saw-gold/40",
-    glyph: "bg-saw-gold",
+      "bg-saw-yellow/10 text-saw-grey-900 dark:text-saw-beige border border-saw-yellow/50",
+    glyph: "bg-saw-yellow",
   },
   informational: {
+    // PR #87 — Informational moves from grey-400 (which collided
+    // with every chrome-grey element on the page) to saw-navy.
+    // Stays readable in both modes: the navy chip + white/beige
+    // text easily clears WCAG 2.1 AA at 12px.
     wrapper:
-      "bg-saw-grey-100 dark:bg-saw-grey-800 text-saw-grey-800 dark:text-saw-beige border border-saw-grey-300 dark:border-saw-grey-700",
-    glyph: "bg-saw-grey-400",
+      "bg-saw-navy/10 text-saw-grey-900 dark:text-saw-beige border border-saw-navy/40",
+    glyph: "bg-saw-navy",
   },
 };
 

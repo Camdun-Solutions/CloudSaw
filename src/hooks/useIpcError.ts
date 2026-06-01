@@ -89,6 +89,13 @@ const KNOWN_CODES: Record<string, string> = {
   github_rate_limited: "github.error.rate_limited",
   github_network: "github.error.network",
   github_server_error: "github.error.server",
+  // PR #87 — github_provider_error carries GitHub's literal error
+  // message ("Validation Failed: Assignees must contain a valid
+  // login (foo)", "Resource not accessible by personal access
+  // token", "Issues are disabled for this repo", ...). Special-cased
+  // below so the user sees the real cause instead of a generic
+  // "unexpected error" string.
+  github_provider_error: "github.error.provider_error",
   github_no_findings_repo: "github.error.no_findings_repo",
   github_duplicate_ticket: "github.error.duplicate_ticket",
   // AI Suggestion Layer (Contract 13).
@@ -121,6 +128,17 @@ export function useIpcError() {
         const match = err.message.match(/(\d+)\s*s/);
         const secs = match ? match[1] : "";
         return t("applock.error.rate_limited").replace("{seconds}", secs);
+      }
+      if (err.code === "github_provider_error") {
+        // PR #87 — backend `message` is the literal AppError display
+        // (`"github: error (422): Validation Failed: assignees: …"`).
+        // Strip the leading prefix so the user sees GitHub's words.
+        const m = err.message.match(/^github: error \(\d+\): (.+)$/);
+        const providerMessage = m ? m[1] : err.message;
+        return t("github.error.provider_error").replace(
+          "{message}",
+          providerMessage,
+        );
       }
       if (err.code === "ai_provider_error") {
         // PR #84 — backend `message` is the literal provider error

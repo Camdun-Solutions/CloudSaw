@@ -9,6 +9,16 @@
     height: 100%;
   }
 
+  /* PR #87 — Reserve space for the fixed `<AppFooter>` band so
+     page content never scrolls UNDER the bug-flag + version chip.
+     Matches the footer's `py-1.5` + border + line-height = ~28px.
+     `40px` gives a small breathing margin so the last item on a
+     scrolled page isn't visually adjacent to the footer's top
+     border. */
+  #root {
+    padding-bottom: 40px;
+  }
+
   body {
     font-feature-settings: "ss01", "cv11";
   }

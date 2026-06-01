@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  AppFooter,
   ErrorBoundary,
   ErrorReportDialog,
-  ReportBugFlag,
   TopNav,
   UpdateBanner,
-  VersionFooter,
   type TopNavRoute,
 } from "@/components";
 import { ScanModalProvider, SCAN_FINISHED_EVENT } from "@/contexts/ScanModalContext";
@@ -370,19 +369,13 @@ export default function App() {
             })();
           }}
         />
-        {/* Global version footer (PR #43). Fixed bottom-left so the
-            version is always visible regardless of route. Hidden
-            automatically while locked / during onboarding because
-            this render branch sits below those gates. */}
-        <VersionFooter />
-        {/* PR #68: Bug-report flag — sits LEFT of the version footer
-            with a higher z-index so it overlaps the (pointer-events-
-            none) version label. Hover reveals a "Report a bug"
-            label; click opens the modal with GitHub + mailto
-            options. Replaces the static "Error-report destination"
-            + "Security contact" blocks that used to live inside
-            Settings → GitHub. */}
-        <ReportBugFlag />
+        {/* PR #87 — `VersionFooter` and `ReportBugFlag` used to render
+            as separate fixed-position chips at the bottom-left. Page
+            content scrolled UNDER them on dense routes. They're now
+            both contained inside a single site-themed fixed-bottom
+            bar (`<AppFooter>`); page content reserves space via the
+            global pb-12 rule in index.css so it never overlaps. */}
+        <AppFooter />
         <AppShell
           route={route}
           setRoute={setRoute}

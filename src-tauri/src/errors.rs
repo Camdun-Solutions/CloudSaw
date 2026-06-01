@@ -228,6 +228,13 @@ pub enum AppError {
     #[error("github: server error {0}")]
     GithubServerError(u16),
 
+    /// PR #87 — Surfaces the literal `message` GitHub returned on
+    /// non-2xx responses (validation failures, missing scopes,
+    /// permission errors, "assignee user not found", etc.). Replaces
+    /// the catch-all "unexpected error" UX where the cause was buried.
+    #[error("github: error ({status}): {message}")]
+    GithubProviderError { status: u16, message: String },
+
     #[error("github: no findings repo configured")]
     GithubNoFindingsRepo,
 
@@ -343,6 +350,7 @@ impl AppError {
             AppError::GithubRateLimited => "github_rate_limited",
             AppError::GithubNetwork => "github_network",
             AppError::GithubServerError(_) => "github_server_error",
+            AppError::GithubProviderError { .. } => "github_provider_error",
             AppError::GithubNoFindingsRepo => "github_no_findings_repo",
             AppError::GithubDuplicateTicket => "github_duplicate_ticket",
             AppError::AiNoProviderKey => "ai_no_provider_key",

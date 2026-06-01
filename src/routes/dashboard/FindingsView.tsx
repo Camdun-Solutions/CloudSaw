@@ -850,7 +850,10 @@ function AiSuggestionBlock({
 // Settings page sees the row immediately. On success the parent
 // re-reads aiSettings and auto-fires the suggestion the user was
 // trying to fetch when they hit the un-configured state.
-function AiQuickSetupModal({
+// PR #87 — Exported so the Dashboard's Account Info card can reuse
+// the same setup UX when the user hits "Configure" on an
+// unconfigured AI provider row.
+export function AiQuickSetupModal({
   open,
   onClose,
   onSaved,

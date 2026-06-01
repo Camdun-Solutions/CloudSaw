@@ -39,6 +39,15 @@ pub enum GithubError {
     #[error("github error status {0}")]
     Server(u16),
 
+    /// PR #87 — GitHub responded with a parseable error body. Carries
+    /// the literal `message` GitHub returned (e.g. "Validation Failed:
+    /// assignee user does not have permission to be assigned to this
+    /// repo"). Surfaces verbatim to the UI so the user can act on the
+    /// actual cause rather than the generic "unexpected error" string.
+    /// Length-capped at 600 chars at parse time.
+    #[error("github error ({status}): {message}")]
+    ProviderError { status: u16, message: String },
+
     /// User has not selected a findings-ticket destination repo yet.
     #[error("no findings repo configured")]
     NoFindingsRepo,
@@ -65,6 +74,7 @@ impl GithubError {
             GithubError::RateLimited => "github_rate_limited",
             GithubError::Network => "github_network",
             GithubError::Server(_) => "github_server_error",
+            GithubError::ProviderError { .. } => "github_provider_error",
             GithubError::NoFindingsRepo => "github_no_findings_repo",
             GithubError::DuplicateTicket => "github_duplicate_ticket",
             GithubError::Db(_) => "db_error",
@@ -88,6 +98,9 @@ impl From<GithubError> for AppError {
             GithubError::RateLimited => AppError::GithubRateLimited,
             GithubError::Network => AppError::GithubNetwork,
             GithubError::Server(status) => AppError::GithubServerError(status),
+            GithubError::ProviderError { status, message } => {
+                AppError::GithubProviderError { status, message }
+            }
             GithubError::NoFindingsRepo => AppError::GithubNoFindingsRepo,
             GithubError::DuplicateTicket => AppError::GithubDuplicateTicket,
             GithubError::Db(m) => AppError::Db(m),

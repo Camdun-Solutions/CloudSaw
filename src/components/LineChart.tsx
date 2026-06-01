@@ -29,6 +29,15 @@ type Props = {
   ariaTitle: string;
   /** Optional fixed Y maximum; otherwise computed from data. */
   yMax?: number;
+  /** PR #87 — Set of series IDs the caller wants hidden. When
+   *  provided, those series drop out of the SVG and their legend
+   *  chips dim. Combine with `onSeriesToggle` to make the legend
+   *  itself the toggle UI. */
+  hiddenSeriesIds?: ReadonlySet<string>;
+  /** PR #87 — Click handler for the per-series legend chip. When
+   *  set, legend items render as buttons; clicking fires this with
+   *  the series id so the parent can toggle visibility. */
+  onSeriesToggle?: (id: string) => void;
 };
 
 const PADDING = { top: 16, right: 16, bottom: 32, left: 40 };
@@ -41,9 +50,19 @@ export default function LineChart({
   yLabel,
   ariaTitle,
   yMax,
+  hiddenSeriesIds,
+  onSeriesToggle,
 }: Props) {
+  // PR #87 — visibility filter. Hidden series drop out of the SVG
+  // but stay in the legend so the user can toggle them back on.
+  // Y-scale is computed from VISIBLE points only so hiding a tall
+  // series rescales the chart instead of compressing the rest of
+  // the data into the bottom of the canvas.
+  const visibleSeries = series.filter(
+    (s) => !hiddenSeriesIds || !hiddenSeriesIds.has(s.id),
+  );
   const { paths, allPoints, computedYMax, gridLines } = useMemo(() => {
-    const allPoints = series.flatMap((s) => s.points);
+    const allPoints = visibleSeries.flatMap((s) => s.points);
     const maxY = yMax ?? Math.max(1, ...allPoints.map((p) => p.y));
     const xs = allPoints.map((p) => p.x);
     const minX = xs.length ? Math.min(...xs) : 0;
@@ -58,7 +77,7 @@ export default function LineChart({
     const toY = (y: number) =>
       PADDING.top + innerH - (y / maxY) * innerH;
 
-    const paths = series.map((s) => {
+    const paths = visibleSeries.map((s) => {
       if (s.points.length === 0) {
         return { id: s.id, color: s.color, label: s.label, d: "", area: "" };
       }
@@ -81,17 +100,19 @@ export default function LineChart({
     }
 
     return { paths, allPoints, computedYMax: maxY, gridLines };
-  }, [series, width, height, yMax]);
+  }, [visibleSeries, width, height, yMax]);
 
   const innerW = width - PADDING.left - PADDING.right;
   const innerH = height - PADDING.top - PADDING.bottom;
   const baseline = PADDING.top + innerH;
 
   return (
+    // PR #87 — Dropped the `<figcaption>` ariaTitle line. It was
+    // duplicating the chart's own toolbar title (rendered by the
+    // parent), so two near-identical legend rows stacked above the
+    // SVG. The aria-label on the `<svg>` still carries the title
+    // for screen readers; sighted users see the parent's title.
     <figure className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark p-4">
-      <figcaption className="text-small font-medium text-saw-grey-700 dark:text-saw-grey-300">
-        {ariaTitle}
-      </figcaption>
       <svg
         role="img"
         aria-label={ariaTitle}
@@ -169,23 +190,50 @@ export default function LineChart({
           </text>
         ) : null}
       </svg>
-      {/* Legend + SR table */}
-      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
-        {series.map((s) => (
-          <li key={s.id} className="inline-flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="inline-block h-2 w-3 rounded-sm"
-              style={{ backgroundColor: s.color }}
-            />
-            <span>
-              {s.label}
-              <span className="sr-only">
-                {" "}— {s.points.length} data points
+      {/* PR #87 — Legend uses dot icons (was a rounded-sm
+          rectangle) and renders as clickable toggle buttons when
+          the caller provides `onSeriesToggle`. Hidden series get
+          a 50% opacity + a strikethrough chip + line through their
+          label so the click-to-restore affordance is unambiguous. */}
+      <ul
+        className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-small text-saw-grey-700 dark:text-saw-grey-300"
+        data-testid="linechart-legend"
+      >
+        {series.map((s) => {
+          const hidden = hiddenSeriesIds?.has(s.id) ?? false;
+          const inner = (
+            <>
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: s.color, opacity: hidden ? 0.35 : 1 }}
+              />
+              <span className={hidden ? "line-through opacity-60" : ""}>
+                {s.label}
+                <span className="sr-only">
+                  {" "}— {s.points.length} data points
+                </span>
               </span>
-            </span>
-          </li>
-        ))}
+            </>
+          );
+          return (
+            <li key={s.id}>
+              {onSeriesToggle ? (
+                <button
+                  type="button"
+                  onClick={() => onSeriesToggle(s.id)}
+                  aria-pressed={!hidden}
+                  className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-saw-grey-100 dark:hover:bg-saw-grey-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-saw-orange"
+                  data-testid={`linechart-legend-${s.id}`}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">{inner}</span>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {allPoints.length === 0 ? (
         <p className="mt-2 text-small text-saw-grey-500 dark:text-saw-grey-400">
