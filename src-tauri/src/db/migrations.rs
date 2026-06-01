@@ -93,6 +93,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0016_general_settings",
         include_str!("../../migrations/0016_general_settings.sql"),
     ),
+    (
+        "0017_applock_security_question",
+        include_str!("../../migrations/0017_applock_security_question.sql"),
+    ),
 ];
 
 pub fn run(db_path: &Path) -> Result<(), AppError> {
