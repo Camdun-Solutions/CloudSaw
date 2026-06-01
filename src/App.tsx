@@ -8,7 +8,11 @@ import {
   UpdateBanner,
   type TopNavRoute,
 } from "@/components";
-import { ScanModalProvider, SCAN_FINISHED_EVENT } from "@/contexts/ScanModalContext";
+import {
+  ScanModalProvider,
+  SCAN_FINISHED_EVENT,
+  type ScanFinishedDetail,
+} from "@/contexts/ScanModalContext";
 import { notifyScanComplete } from "@/lib/scanNotifications";
 import { useAppearance } from "@/hooks/useAppearance";
 import { useT } from "@/hooks/useT";
@@ -145,10 +149,23 @@ export default function App() {
   // on the user's Settings → Notifications opt-in toggle, so this
   // listener is harmless when the user hasn't enabled.
   useEffect(() => {
-    const handler = () => {
+    const handler = (e: Event) => {
+      const status = (e as CustomEvent<ScanFinishedDetail | undefined>).detail
+        ?.status;
+      // A user-canceled scan isn't a completion the user needs to be
+      // pinged about — they were right here clicking Cancel. Notify for
+      // every other terminal state (success, warnings, or failure) so the
+      // user learns the outcome whether the scan was foregrounded or
+      // backgrounded.
+      if (status === "canceled") return;
+      const failed = status === "failed";
       void notifyScanComplete({
-        title: t("notifications.scan_complete.title"),
-        body: t("notifications.scan_complete.body"),
+        title: failed
+          ? t("notifications.scan_failed.title")
+          : t("notifications.scan_complete.title"),
+        body: failed
+          ? t("notifications.scan_failed.body")
+          : t("notifications.scan_complete.body"),
       });
     };
     document.addEventListener(SCAN_FINISHED_EVENT, handler);

@@ -29,7 +29,11 @@ import {
 } from "react";
 
 import ScanProgressModal from "@/routes/ScanProgress";
-import type { Account } from "@/lib/ipc";
+import type { Account, ScanRecord } from "@/lib/ipc";
+import {
+  finalizeScan,
+  watchScanInBackground,
+} from "@/lib/backgroundScanWatch";
 
 type OpenOpts = {
   /** Optional. If provided, the modal skips its account picker and
@@ -64,21 +68,20 @@ export function useScanModal(): ScanModalContextValue {
   return ctx;
 }
 
-/** Global event name dispatched on document when a scan reaches
- *  terminal state via the global modal. Components that want to
- *  refresh on any scan completion (Dashboard recent-activity card,
- *  Findings list) can listen via:
+/** Global event name dispatched on document when a scan reaches a
+ *  terminal state. Components that want to refresh on any scan
+ *  completion (Dashboard scan history, Findings list) listen via:
  *    useEffect(() => {
  *      const handler = () => reload();
  *      document.addEventListener(SCAN_FINISHED_EVENT, handler);
  *      return () => document.removeEventListener(SCAN_FINISHED_EVENT, handler);
  *    }, []);
  *
- *  The existing per-route ScanProgressModal instances (Accounts.tsx)
- *  do NOT fire this event — they call their own onScanFinished
- *  directly. Only the global provider instance fires.
- */
-export const SCAN_FINISHED_EVENT = "cloudsaw:scan-finished";
+ *  The constant + its deduped dispatch (`finalizeScan`) now live in
+ *  `@/lib/backgroundScanWatch` so they work without the React context —
+ *  the background watcher (post-"Continue in background") fires the same
+ *  event. Re-exported here so existing import sites keep working. */
+export { SCAN_FINISHED_EVENT, type ScanFinishedDetail } from "@/lib/backgroundScanWatch";
 
 type ProviderState = {
   open: boolean;
@@ -116,14 +119,19 @@ export function ScanModalProvider({
     setState({ open: false, prebound: null, onScanFinished: undefined });
   }, []);
 
-  const onScanFinished = useCallback(async () => {
-    // Caller-specific hook first (if any) so its data refresh
-    // resolves before the global broadcast lands.
-    if (state.onScanFinished) {
-      await state.onScanFinished();
-    }
-    document.dispatchEvent(new CustomEvent(SCAN_FINISHED_EVENT));
-  }, [state.onScanFinished]);
+  const onScanFinished = useCallback(
+    async (record: ScanRecord) => {
+      // Caller-specific hook first (if any) so its data refresh
+      // resolves before the global broadcast lands. `finalizeScan`
+      // dispatches SCAN_FINISHED_EVENT (carrying the terminal status)
+      // exactly once per scan — deduped against the background watcher.
+      if (state.onScanFinished) {
+        await state.onScanFinished();
+      }
+      finalizeScan(record);
+    },
+    [state.onScanFinished],
+  );
 
   const value = useMemo(
     () => ({ open, close, isOpen: state.open }),
@@ -138,6 +146,10 @@ export function ScanModalProvider({
           account={state.prebound}
           onClose={close}
           onScanFinished={onScanFinished}
+          // "Continue in background" hands the running scan to the
+          // process-lifetime watcher so its completion is still detected
+          // (notification + dashboard refresh) after this modal unmounts.
+          onRunInBackground={watchScanInBackground}
           onGoToAccounts={
             onGoToAccounts
               ? () => {

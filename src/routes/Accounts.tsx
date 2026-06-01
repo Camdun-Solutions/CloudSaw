@@ -37,7 +37,10 @@ type ProfileTestState =
   | { phase: "ok" }
   | { phase: "fail"; code: string };
 import ConnectScannerRoleForm from "@/components/ConnectScannerRoleForm";
-import { SCAN_FINISHED_EVENT } from "@/contexts/ScanModalContext";
+import {
+  finalizeScan,
+  watchScanInBackground,
+} from "@/lib/backgroundScanWatch";
 import ScanProgressModal from "@/routes/ScanProgress";
 
 type Props = {
@@ -551,21 +554,20 @@ export default function Accounts({
       {scanTarget ? (
         <ScanProgressModal
           account={scanTarget}
-          onClose={() => setScanTarget(null)}
-          onScanFinished={async () => {
+          onScanFinished={async (record) => {
             // Refresh accounts so the last_scan_at / last_scan_status
             // badges pick up the new terminal state.
             await reload();
-            // PR #54: also dispatch the global SCAN_FINISHED_EVENT
-            // so the App.tsx listener fires the desktop
-            // notification (when the user has opted in) and the
-            // Dashboard Welcome page (PR #50) refreshes its
-            // recent-activity / top-findings cards. The global
-            // ScanModalProvider already dispatches this on its
-            // own modal-driven scans; this is the legacy
-            // pre-bound-modal callsite catching up.
-            document.dispatchEvent(new CustomEvent(SCAN_FINISHED_EVENT));
+            // Route through finalizeScan so the App.tsx listener fires
+            // the desktop notification (with the correct success/failure
+            // text) and the Dashboard refreshes — deduped against the
+            // background watcher and carrying the terminal status.
+            finalizeScan(record);
           }}
+          onClose={() => setScanTarget(null)}
+          // Same "Continue in background" handoff as the global modal so
+          // backgrounding a per-account scan still notifies on completion.
+          onRunInBackground={watchScanInBackground}
         />
       ) : null}
     </>

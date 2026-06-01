@@ -55,6 +55,7 @@ import {
   type Severity,
 } from "@/lib/ipc";
 import { AiQuickSetupModal } from "@/routes/dashboard/FindingsView";
+import { ScanRecordSection } from "@/routes/ScanProgress";
 import {
   SCAN_FINISHED_EVENT,
   useScanModal,
@@ -592,6 +593,10 @@ function ScanHistoryTable({
   const toast = useToast();
   const { open: openScanModal } = useScanModal();
   const [pendingDelete, setPendingDelete] = useState<ScanRecord | null>(null);
+  // PR: scan-history row → details modal. Holds the scan whose details
+  // are being viewed (status, timing, and — for failures — the error
+  // code + "Show scan files" link, same as the live scan modal).
+  const [detailScan, setDetailScan] = useState<ScanRecord | null>(null);
 
   // PR #87 — Pagination. Page index is 0-based; size is one of the
   // canonical `SCAN_HISTORY_PAGE_SIZES` choices. Pagination chrome
@@ -696,7 +701,20 @@ function ScanHistoryTable({
                 return (
                   <tr
                     key={s.scan_id}
-                    className="text-saw-grey-900 dark:text-saw-beige"
+                    onClick={() => setDetailScan(s)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setDetailScan(s);
+                      }
+                    }}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={t("dashboard.scan_history.view_details_aria").replace(
+                      "{environment}",
+                      label,
+                    )}
+                    className="cursor-pointer text-saw-grey-900 dark:text-saw-beige transition hover:bg-saw-grey-50 dark:hover:bg-saw-grey-800 focus:outline-none focus-visible:bg-saw-grey-50 dark:focus-visible:bg-saw-grey-800"
                     data-testid="dashboard-scan-history-row"
                   >
                     <td className="py-3 pr-4">
@@ -712,7 +730,11 @@ function ScanHistoryTable({
                     <td className="py-3 pr-4 font-mono text-xs text-saw-grey-700 dark:text-saw-grey-300">
                       {profile}
                     </td>
-                    <td className="py-3 text-right">
+                    <td
+                      className="py-3 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
                       <MeatballMenu
                         triggerTestId={`scan-history-menu-${s.scan_id}`}
                         items={[
@@ -833,7 +855,63 @@ function ScanHistoryTable({
         onClose={() => setPendingDelete(null)}
         onConfirm={performDelete}
       />
+      <ScanDetailsModal
+        scan={detailScan}
+        accounts={accounts}
+        onClose={() => setDetailScan(null)}
+      />
     </div>
+  );
+}
+
+// PR: read-only details modal for a scan-history row. Reuses
+// `ScanRecordSection` from the live scan flow so a failed scan shows the
+// identical failure code + "Show scan files" (reveal raw output + error
+// log) affordance the user saw while the scan-now modal was open.
+function ScanDetailsModal({
+  scan,
+  accounts,
+  onClose,
+}: {
+  scan: ScanRecord | null;
+  accounts: Account[];
+  onClose: () => void;
+}) {
+  const t = useT();
+  if (!scan) return null;
+  const acct = accounts.find((a) => a.aws_account_id === scan.aws_account_id);
+  const label = acct?.label ?? maskAccountId(scan.aws_account_id);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t("dashboard.scan_history.details_title")}
+      footer={
+        <Button
+          variant="primary"
+          onClick={onClose}
+          data-testid="scan-details-close"
+        >
+          {t("common.close")}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-4" data-testid="scan-details-body">
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 rounded-card bg-saw-grey-50 dark:bg-saw-black px-4 py-3 text-small">
+          <dt className="text-saw-grey-500 dark:text-saw-grey-400">
+            {t("dashboard.scan_history.col.environment")}
+          </dt>
+          <dd className="font-medium">{label}</dd>
+          <dt className="text-saw-grey-500 dark:text-saw-grey-400">
+            {t("dashboard.account_info.aws_profile.label")}
+          </dt>
+          <dd className="font-mono text-xs">
+            {acct?.profile_name ?? "—"} · {maskAccountId(scan.aws_account_id)}
+          </dd>
+        </dl>
+        <ScanRecordSection record={scan} includeFinishedAt hideHandoff />
+      </div>
+    </Modal>
   );
 }
 
