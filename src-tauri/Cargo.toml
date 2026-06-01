@@ -54,7 +54,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 dirs = "5"
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 password-hash = { version = "0.5", default-features = false, features = ["alloc", "rand_core"] }
-rand_core = { version = "0.6", features = ["std"] }
+rand_core = { version = "0.9", features = ["std"] }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 
 # Terraform scanner-role provisioner (Contract 05). `sha2` verifies the
