@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "cloudsaw"
-version = "2026.6.0"
+version = "2026.6.2"
 dependencies = [
  "argon2",
  "aws-config",
