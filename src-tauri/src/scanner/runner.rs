@@ -322,20 +322,41 @@ pub fn post_process_scoutsuite_output(
     Ok(true)
 }
 
-/// Persist ScoutSuite's stderr to a sidecar log file inside the scan's
-/// output directory. Called regardless of exit category so a successful
-/// run also leaves a diagnostic trail (rule-tuning, future debugging).
+/// Persist a debuggable trail for EVERY scan (success / partial / failure
+/// / canceled) into its output directory.
 ///
-/// Best-effort: a failure to write the sidecar does NOT propagate up —
-/// the scan's overall result is more important than the log. Errors
-/// are silently dropped because the caller is already in an error path
-/// when this matters.
-pub fn write_stderr_sidecar(output_dir: &Path, stderr: &[u8]) {
-    if stderr.is_empty() {
-        return;
+/// The previous version wrote only stderr and **skipped writing entirely
+/// when stderr was empty** — so a scan that failed without emitting stderr
+/// (the symptom users hit: `scanner_process_failed` with an empty scan
+/// folder) left nothing to diagnose. Now we always write:
+///   * `scoutsuite-stdout.log` / `scoutsuite-stderr.log` (when non-empty),
+///   * `scan-exit.log` — ALWAYS — with the exit code + classification so a
+///     scan folder is never empty, even when the child produced no output.
+///
+/// Best-effort: write errors are ignored — the scan's actual result
+/// matters more than the log, and we're often already on an error path.
+pub fn persist_scan_diagnostics(output_dir: &Path, outcome: &SpawnOutcome) {
+    if !outcome.stderr.is_empty() {
+        let _ = std::fs::write(output_dir.join("scoutsuite-stderr.log"), &outcome.stderr);
     }
-    let path = output_dir.join("scoutsuite-stderr.log");
-    let _ = std::fs::write(path, stderr);
+    if !outcome.stdout.is_empty() {
+        let _ = std::fs::write(output_dir.join("scoutsuite-stdout.log"), &outcome.stdout);
+    }
+    // Always-present summary so the scan folder is never empty — the first
+    // thing to check when a scan failed silently.
+    let exit = outcome
+        .exit_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "none (killed by signal / no exit code)".to_string());
+    let summary = format!(
+        "exit_code: {exit}\ncategory: {:?}\ncanceled: {}\ntruncated: {}\nstdout_bytes: {}\nstderr_bytes: {}\n",
+        classify_exit(outcome.exit_code),
+        outcome.canceled,
+        outcome.truncated,
+        outcome.stdout.len(),
+        outcome.stderr.len(),
+    );
+    let _ = std::fs::write(output_dir.join("scan-exit.log"), summary);
 }
 
 #[cfg(test)]

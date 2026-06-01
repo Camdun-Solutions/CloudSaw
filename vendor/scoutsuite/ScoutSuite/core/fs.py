@@ -2,7 +2,7 @@ import datetime
 import json
 import os
 
-from ScoutSuite._cloudsaw_paths import package_dir
+from ScoutSuite._cloudsaw_paths import package_dir, package_parent
 from ScoutSuite.core.console import print_exception, prompt_overwrite, print_info
 from ScoutSuite.core.conditions import pass_condition
 
@@ -35,7 +35,19 @@ def load_data(data_file, key_name=None, local_file=False):
             src_dir = os.getcwd()
             src_file = os.path.join(src_dir, data_file)
     else:
-        src_dir = os.path.join(package_dir(__file__), '../data')
+        # CloudSaw fix (POSIX onefile): the upstream idiom here was
+        # `os.path.join(package_dir(__file__), '../data')`, i.e.
+        # `<...>/ScoutSuite/core/../data/<file>`. Under PyInstaller
+        # --onefile, the Python modules live in the compressed PYZ, so
+        # `ScoutSuite/core/` is NOT extracted as a real directory — only
+        # the bundled data dirs are. On POSIX (macOS/Linux) the kernel
+        # resolves paths left-to-right, so traversing the non-existent
+        # `core/` to apply `..` fails with ENOENT even though the target
+        # exists at `ScoutSuite/data/<file>`. (Windows silently
+        # normalizes `core/..` away, which is why it worked there.)
+        # Build the path from the package parent (`ScoutSuite/`) so no
+        # `..` through a missing directory is ever constructed.
+        src_dir = os.path.join(package_parent(__file__), 'data')
         src_file = os.path.join(src_dir, data_file)
     with open(src_file) as f:
         data = json.load(f)

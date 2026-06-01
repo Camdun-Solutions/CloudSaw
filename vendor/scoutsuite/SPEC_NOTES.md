@@ -51,6 +51,39 @@ known to have these freezing hazards:
 
 ## Iteration entries
 
+## 2026-06-01 — POSIX onefile data-path bug (`core/../data`) — the macOS/Linux scan failure
+
+**Symptom**: On macOS (and Linux), every real scan died at
+`__main__.py L257: Initialization failure: [Errno 2] No such file or
+directory: '<_MEI>/ScoutSuite/core/../data/icmp_message_types.json'` —
+even though the data file is in the bundle AND physically extracts to
+`<_MEI>/ScoutSuite/data/icmp_message_types.json` at runtime (confirmed by
+snapshotting the PyInstaller extraction dir). Windows was unaffected.
+
+**Root cause**: `ScoutSuite/core/fs.py::load_data` built the path as
+`os.path.join(package_dir(__file__), '../data')` =
+`<_MEI>/ScoutSuite/core/../data/<file>`. Under `--onefile`, the Python
+modules live in the compressed PYZ, so `ScoutSuite/core/` is **not**
+extracted as a real directory — only the bundled data dirs are. On POSIX
+the kernel resolves paths left-to-right, so traversing the non-existent
+`core/` to apply `..` fails with ENOENT, even though the target exists at
+`ScoutSuite/data/<file>`. Windows normalizes `core/..` away before
+resolving, which is the only reason it worked there (and why every
+"successful scan" logged in these notes — all built/run on Windows —
+never caught it; the `--help`/fake-cred CI smoke tests never reach the
+post-auth data load).
+
+**Change**: `core/fs.py` now builds the path from the package parent
+(`package_parent(__file__)` → `ScoutSuite/`, then `+ data`), so no `..`
+through a missing directory is ever constructed. This is the ONLY data
+path with that flaw — `output/data`, the per-provider `metadata.json`,
+and the rules dirs all resolve through directories that DO get extracted.
+
+**Verification**: user snapshotted the macOS `_MEI` dir mid-run —
+`ScoutSuite/data/icmp_message_types.json` present (8262 B) while scout
+opened `core/../data/...` and got ENOENT; the fixed path points straight
+at the present file. Logic re-checked on the source tree.
+
 ## 2026-06-01 — TOC verify step false-positives on Windows (path separator)
 
 **Symptom**: The release pipeline's `verify bundled scoutsuite data files` step failed ONLY on the windows-latest runner (macOS + Linux green) with all six required entries reported missing at once:
