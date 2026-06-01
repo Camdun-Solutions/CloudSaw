@@ -50,7 +50,7 @@ export default function AppFooter() {
       await openUrl(url);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setOpenError(msg || t("report_bug.open_error"));
+      setOpenError(msg || "unknown");
     }
   }
 
@@ -72,11 +72,20 @@ export default function AppFooter() {
               setOpen(true);
             }}
             aria-label={t("report_bug.flag_label")}
-            className="group inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-saw-grey-600 hover:text-saw-grey-900 dark:text-saw-grey-300 dark:hover:text-saw-beige focus:outline-none focus-visible:ring-2 focus-visible:ring-saw-red"
+            className="group relative inline-flex items-center rounded px-1.5 py-0.5 text-xs text-saw-grey-600 hover:text-saw-grey-900 dark:text-saw-grey-300 dark:hover:text-saw-beige focus:outline-none focus-visible:ring-2 focus-visible:ring-saw-red"
             data-testid="report-bug-flag-button"
           >
             <span aria-hidden="true" className="text-base leading-none">⚑</span>
-            <span className="hidden text-xs group-hover:inline group-focus-visible:inline">
+            {/* Hover/focus tooltip. Absolutely positioned ABOVE the
+                flag (the footer is pinned to the viewport bottom) and
+                out of flow, so revealing it never widens the button or
+                pushes the version label sideways. `pointer-events-none`
+                keeps it from intercepting the click. */}
+            <span
+              role="tooltip"
+              className="pointer-events-none absolute bottom-full left-0 z-50 mb-1 whitespace-nowrap rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-0.5 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+              data-testid="report-bug-flag-label"
+            >
               {t("report_bug.flag_label")}
             </span>
           </button>
@@ -117,7 +126,7 @@ export default function AppFooter() {
               onClick={() => void openExternal(SECURITY_MAILTO)}
               data-testid="report-bug-security"
             >
-              {t("report_bug.security_cta")}
+              {t("report_bug.email_cta")}
             </Button>
           </div>
           {openError ? (
@@ -126,7 +135,7 @@ export default function AppFooter() {
               className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
               data-testid="report-bug-error"
             >
-              {openError}
+              {t("report_bug.open_failed").replace("{detail}", openError)}
             </p>
           ) : null}
         </div>
