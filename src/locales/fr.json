@@ -232,6 +232,8 @@
   "applock.forgot.modal.confirm_password_label": "Confirmer le nouveau mot de passe",
   "applock.forgot.modal.submit": "Réinitialiser le mot de passe",
   "applock.forgot.modal.submitting": "Vérification…",
+  "applock.forgot.modal.verify_cta": "Continuer",
+  "applock.forgot.modal.answer_verified": "Réponse acceptée. Choisissez un nouveau mot de passe principal — l'ancien n'est pas révélé.",
   "applock.forgot.modal.wrong_answer": "Cette réponse ne correspond pas. Il vous reste {remaining} tentative(s) sur {max}.",
   "applock.forgot.modal.too_many_attempts": "Trop de mauvaises réponses. La récupération par question de sécurité est désormais bloquée. Vous pouvez réinitialiser l'application et repartir de zéro — cela efface toutes les données locales.",
   "applock.forgot.modal.reset_button": "Réinitialiser l'application",

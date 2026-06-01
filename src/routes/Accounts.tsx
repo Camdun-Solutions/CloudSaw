@@ -255,7 +255,10 @@ export default function Accounts({
   // render path; when Accounts is embedded as a Settings panel the
   // outer Settings header already provides the sticky bar.
   const standaloneHeader = (
-    <header className="sticky top-0 z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5">
+    <header
+      style={{ top: "var(--cloudsaw-banner-h)" }}
+      className="sticky z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5"
+    >
       <div className="flex items-center gap-3">
         <Logo size="sm" />
         <div className="flex flex-col">

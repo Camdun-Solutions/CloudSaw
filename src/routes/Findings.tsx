@@ -414,7 +414,10 @@ export default function Findings({ initialTarget }: Props) {
       {/* PR #75: sticky-top page header so the title bar stays
           visible while body content scrolls underneath. z-20 sits
           below the floating TopNav chip (z-30). */}
-      <header className="sticky top-0 z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5">
+      <header
+        style={{ top: "var(--cloudsaw-banner-h)" }}
+        className="sticky z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5"
+      >
         {/* PR #66: BackBreadcrumb removed — TopNav already exposes
             Dashboard/Findings/Settings buttons, so the per-page back
             arrow was redundant. */}

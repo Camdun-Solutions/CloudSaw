@@ -25,6 +25,23 @@ import { useEffect, useState } from "react";
 import { useT } from "@/hooks/useT";
 import { getAutoCheckEnabled } from "@/lib/updatePrefs";
 
+/** Toggle the document-level `.has-update-banner` flag so the layout
+ *  (TopNav offset, sticky page-header offset, #root top padding —
+ *  all in index.css) shifts down by the banner's height while it's
+ *  on screen, and snaps back when it's gone. Centralized here so the
+ *  banner's visibility is the single source of truth. */
+function useBannerLayoutFlag(visible: boolean) {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("has-update-banner", visible);
+    return () => {
+      // On unmount the banner is no longer on screen — never leave the
+      // layout offset stuck on.
+      root.classList.remove("has-update-banner");
+    };
+  }, [visible]);
+}
+
 type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
@@ -100,7 +117,28 @@ export default function UpdateBanner() {
     }
   }
 
-  if (state.kind === "idle" || state.kind === "checking" || state.kind === "none") {
+  // A "visible" banner is anything that renders chrome (error /
+  // available / downloading / ready). The layout flag must be toggled
+  // unconditionally — before any early return — to respect the Rules
+  // of Hooks; the hidden states (idle/checking/none) resolve it false.
+  const visible = !(
+    state.kind === "idle" ||
+    state.kind === "checking" ||
+    state.kind === "none"
+  );
+  useBannerLayoutFlag(visible);
+
+  // Shared chrome for the fixed top bar. Pinned full-width to the very
+  // top of the viewport at `z-40` — ABOVE the floating TopNav (`z-30`)
+  // so the nav can never overlap the update header. `h-9` matches the
+  // `--cloudsaw-banner-h` offset in index.css that pushes the TopNav +
+  // page headers down into the band below this bar.
+  const barBase =
+    "fixed top-0 inset-x-0 z-40 h-9 flex items-center gap-3 px-4 " +
+    "border-b border-saw-grey-200 dark:border-saw-grey-700 " +
+    "bg-saw-grey-100 dark:bg-saw-grey-dark text-small";
+
+  if (!visible) {
     return null;
   }
   if (state.kind === "error") {
@@ -109,10 +147,12 @@ export default function UpdateBanner() {
     return (
       <div
         role="status"
-        className="bg-saw-grey-100 text-saw-grey-700 text-small px-4 py-1 border-b border-saw-grey-200"
+        className={`${barBase} text-saw-grey-700 dark:text-saw-grey-300`}
         data-testid="update-banner-error"
       >
-        {t("updater.check_failed")}: {state.message}
+        <span className="truncate">
+          {t("updater.check_failed")}: {state.message}
+        </span>
       </div>
     );
   }
@@ -120,7 +160,7 @@ export default function UpdateBanner() {
   return (
     <div
       role="status"
-      className="bg-saw-grey-100 text-saw-grey-900 text-small px-4 py-2 border-b border-saw-grey-200 flex items-center justify-between gap-3"
+      className={`${barBase} justify-between text-saw-grey-900 dark:text-saw-beige`}
       data-testid="update-banner"
     >
       <div>

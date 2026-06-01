@@ -242,7 +242,10 @@ export default function Settings({
           true app chrome bar), Logo + text-h2 title + subtitle on
           one row. Sticky behavior + the max-w-7xl alignment with
           the body inherit from the surrounding wrapper. */}
-      <header className="sticky top-0 z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark">
+      <header
+        style={{ top: "var(--cloudsaw-banner-h)" }}
+        className="sticky z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark"
+      >
         {/* PR #55: max-w-7xl mx-auto wraps the Settings content so
             the two-column (left-nav + right-panel) layout stays
             readable on ultra-wide displays instead of spreading the
@@ -465,6 +468,11 @@ type UpdateCheckResult =
   | { kind: "checking" }
   | { kind: "up_to_date"; at: string }
   | { kind: "available"; version: string; at: string }
+  // The user clicked the in-section "Update" button (issue: a manual
+  // check should let you install without leaving Settings). Mirrors
+  // the UpdateBanner's notify-only download-and-install flow.
+  | { kind: "installing"; version: string; at: string }
+  | { kind: "installed"; version: string; at: string }
   | { kind: "error"; message: string; at: string };
 
 /** PR #54 — Notifications settings. Single user-facing toggle that
@@ -742,6 +750,29 @@ function UpdatesSection() {
     }
   }
 
+  async function installUpdate() {
+    if (result.kind !== "available") return;
+    const { version, at } = result;
+    setResult({ kind: "installing", version, at });
+    try {
+      const { check: doCheck } = await import("@tauri-apps/plugin-updater");
+      const update = await doCheck();
+      if (!update) {
+        // The release vanished between check and install — treat as
+        // up-to-date rather than erroring.
+        setResult({ kind: "up_to_date", at });
+        return;
+      }
+      // Notify-only: download + verify + apply runs ONLY because the
+      // user clicked Update. Same plugin path the UpdateBanner uses.
+      await update.downloadAndInstall();
+      setResult({ kind: "installed", version, at });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Update install failed.";
+      setResult({ kind: "error", message: msg, at });
+    }
+  }
+
   const lastCheckedLabel =
     result.kind === "idle" || result.kind === "checking"
       ? t("settings.updates.never_checked")
@@ -815,7 +846,9 @@ function UpdatesSection() {
         </p>
       ) : null}
 
-      {result.kind === "available" ? (
+      {result.kind === "available" ||
+      result.kind === "installing" ||
+      result.kind === "installed" ? (
         <div
           role="status"
           className="mt-4 rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-grey-50 dark:bg-saw-black px-3 py-3 text-small text-saw-grey-800 dark:text-saw-beige"
@@ -830,7 +863,26 @@ function UpdatesSection() {
               result.version,
             )}
           </p>
-          <p className="mt-2">
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            {result.kind === "installed" ? (
+              <span
+                className="text-saw-grey-700 dark:text-saw-grey-300"
+                data-testid="settings-updates-installed"
+              >
+                {t("updater.installed")}
+              </span>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => void installUpdate()}
+                disabled={result.kind === "installing"}
+                data-testid="settings-updates-install"
+              >
+                {result.kind === "installing"
+                  ? t("updater.installing")
+                  : t("updater.install_cta")}
+              </Button>
+            )}
             <a
               href={`https://github.com/Camdun-Solutions/CloudSaw/releases/tag/${encodeURIComponent(result.version)}`}
               target="_blank"
@@ -840,7 +892,7 @@ function UpdatesSection() {
             >
               {t("settings.updates.release_notes_link")}
             </a>
-          </p>
+          </div>
         </div>
       ) : null}
 

@@ -232,6 +232,8 @@
   "applock.forgot.modal.confirm_password_label": "Confirmar la nueva contraseña",
   "applock.forgot.modal.submit": "Restablecer la contraseña",
   "applock.forgot.modal.submitting": "Verificando…",
+  "applock.forgot.modal.verify_cta": "Continuar",
+  "applock.forgot.modal.answer_verified": "Respuesta aceptada. Elige una nueva contraseña maestra: la anterior no se revela.",
   "applock.forgot.modal.wrong_answer": "Esa respuesta no coincide. Te quedan {remaining} de {max} intentos.",
   "applock.forgot.modal.too_many_attempts": "Demasiadas respuestas incorrectas. La recuperación mediante pregunta de seguridad está bloqueada. Puedes restablecer la aplicación y empezar de cero — esto borra todos los datos locales.",
   "applock.forgot.modal.reset_button": "Restablecer la aplicación",

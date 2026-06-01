@@ -135,14 +135,18 @@ function ToastItem({
 }) {
   // Per-variant color palette. The success variant per the 2026-05-30
   // spec is "green toast box at the top of the window that has a
-  // darker green border and an X on the far-right" — `bg-saw-green/15`
-  // with `border-saw-green/60` produces that contrast in both light
-  // and dark mode without needing separate dark: tokens.
+  // darker green border and an X on the far-right".
+  //
+  // The fill MUST be fully opaque: an alpha tint (`bg-saw-green/15`)
+  // let page content show THROUGH the toast, which the spec calls out
+  // as a bug. We keep the green/red identity via a solid tinted
+  // surface (light + dark) plus the darker `border-saw-*` accent.
+  // Border alpha is fine — only the fill caused the bleed-through.
   const variantClass =
     toast.variant === "success"
-      ? "border-saw-green/60 bg-saw-green/15 text-saw-grey-900 dark:text-saw-beige"
+      ? "border-saw-green/60 bg-[#E6F4EC] dark:bg-[#13251C] text-saw-grey-900 dark:text-saw-beige"
       : toast.variant === "error"
-        ? "border-saw-red/60 bg-saw-red/10 text-saw-grey-900 dark:text-saw-beige"
+        ? "border-saw-red/60 bg-[#FCEBEC] dark:bg-[#2A1416] text-saw-grey-900 dark:text-saw-beige"
         : "border-saw-grey-400 bg-saw-grey-100 dark:bg-saw-grey-800 text-saw-grey-900 dark:text-saw-beige";
 
   return (
