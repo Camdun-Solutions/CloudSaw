@@ -9,13 +9,36 @@
     height: 100%;
   }
 
+  /* Update-banner offset. The `<UpdateBanner>` renders as a fixed,
+     full-width bar pinned to the very top of the viewport (above the
+     floating TopNav). When it's visible, `<UpdateBanner>` adds
+     `.has-update-banner` to <html>, which lifts this variable from 0
+     to the banner's height. Everything that would otherwise tuck
+     UNDER the banner reads the variable to shift down by exactly that
+     much:
+       * `#root` gets matching top padding so the first page header
+         starts below the banner instead of behind it.
+       * The floating TopNav offsets its `top` (see TopNav.tsx).
+       * Each route's `sticky top` page header offsets its sticky
+         anchor so it parks just under the banner, not behind it.
+     When the banner is hidden the variable is 0 and the layout is
+     identical to before. */
+  :root {
+    --cloudsaw-banner-h: 0px;
+  }
+  html.has-update-banner {
+    --cloudsaw-banner-h: 2.25rem; /* matches UpdateBanner's h-9 */
+  }
+
   /* PR #87 — Reserve space for the fixed `<AppFooter>` band so
      page content never scrolls UNDER the bug-flag + version chip.
      Matches the footer's `py-1.5` + border + line-height = ~28px.
      `40px` gives a small breathing margin so the last item on a
      scrolled page isn't visually adjacent to the footer's top
-     border. */
+     border. The top padding clears the fixed update banner (0 when
+     it's hidden). */
   #root {
+    padding-top: var(--cloudsaw-banner-h);
     padding-bottom: 40px;
   }
 

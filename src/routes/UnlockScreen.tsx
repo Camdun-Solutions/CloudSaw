@@ -299,6 +299,13 @@ function SecurityQuestionRecoveryPanel({
   const [error, setError] = useState<string | null>(null);
   const [verdict, setVerdict] = useState<SecurityQuestionVerdict | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
+  // Two-step flow: verify the security answer FIRST, then (only on
+  // success) collect the new password. Previously both were on one
+  // screen and submitted together, so a wrong answer made the user
+  // re-type the password too — three times before learning they'd
+  // simply forgotten the answer. `applockVerifySecurityAnswer` lets
+  // us gate the password step behind a confirmed-correct answer.
+  const [stage, setStage] = useState<"answer" | "password">("answer");
 
   useEffect(() => {
     let cancelled = false;
@@ -320,15 +327,39 @@ function SecurityQuestionRecoveryPanel({
   const mismatch =
     newPassword.length > 0 && confirm.length > 0 && newPassword !== confirm;
   const lockedOut = verdict?.kind === "too_many_attempts";
-  const canSubmit =
+  const canVerifyAnswer = !busy && !lockedOut && answer.trim().length >= 1;
+  const canResetPassword =
     !busy &&
     !lockedOut &&
-    answer.trim().length >= 1 &&
     newPassword.length >= MIN_PASSWORD_LEN &&
     newPassword === confirm;
 
-  async function onSubmit() {
-    if (!canSubmit) return;
+  // Stage 1 — verify the answer only. On success advance to the
+  // password step; on a wrong answer the user re-tries WITHOUT having
+  // touched a password field. The server-side 3-strikes counter is
+  // bumped here (and reset on a correct answer), so attempts aren't
+  // wasted on password typos.
+  async function onVerifyAnswer() {
+    if (!canVerifyAnswer) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const v = await ipc.applockVerifySecurityAnswer(answer.trim());
+      setVerdict(v);
+      if (v.kind === "verified") setStage("password");
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Stage 2 — the answer is already confirmed correct; set the new
+  // master password and unlock. If the answer somehow stopped matching
+  // between the two calls (counter advanced from another window), bounce
+  // back to the answer step rather than silently failing.
+  async function onResetPassword() {
+    if (!canResetPassword) return;
     setBusy(true);
     setError(null);
     try {
@@ -342,6 +373,8 @@ function SecurityQuestionRecoveryPanel({
         setNewPassword("");
         setConfirm("");
         await onUnlocked();
+      } else {
+        setStage("answer");
       }
     } catch (err) {
       setError(formatError(err));
@@ -432,7 +465,11 @@ function SecurityQuestionRecoveryPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <p>{t("applock.forgot.modal.explainer")}</p>
+      <p>
+        {stage === "answer"
+          ? t("applock.forgot.modal.explainer")
+          : t("applock.forgot.modal.answer_verified")}
+      </p>
 
       <div className="rounded-card bg-saw-grey-50 dark:bg-saw-grey-800 px-3 py-2">
         <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
@@ -446,53 +483,63 @@ function SecurityQuestionRecoveryPanel({
         </p>
       </div>
 
-      <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
-        <span>{t("applock.forgot.modal.answer_label")}</span>
-        <input
-          type="text"
-          value={answer}
-          onChange={(e) => setAnswer(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-          maxLength={200}
-          className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
-          data-testid="forgot-answer-input"
-        />
-      </label>
+      {stage === "answer" ? (
+        <>
+          <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+            <span>{t("applock.forgot.modal.answer_label")}</span>
+            <input
+              type="text"
+              value={answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void onVerifyAnswer();
+              }}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              maxLength={200}
+              className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+              data-testid="forgot-answer-input"
+            />
+          </label>
 
-      <PasswordField
-        label={t("applock.forgot.modal.new_password_label")}
-        value={newPassword}
-        onChange={(e) => setNewPassword(e.target.value)}
-        autoComplete="new-password"
-        hint={t("applock.setup.password_hint").replace(
-          "{min}",
-          String(MIN_PASSWORD_LEN),
-        )}
-        error={tooShort ? t("applock.error.too_short") : null}
-        showLabel={t("applock.field.show")}
-        hideLabel={t("applock.field.hide")}
-      />
-      <PasswordField
-        label={t("applock.forgot.modal.confirm_password_label")}
-        value={confirm}
-        onChange={(e) => setConfirm(e.target.value)}
-        autoComplete="new-password"
-        error={mismatch ? t("applock.error.mismatch") : null}
-        showLabel={t("applock.field.show")}
-        hideLabel={t("applock.field.hide")}
-      />
-
-      {wrongMessage ? (
-        <p
-          role="alert"
-          className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
-          data-testid="forgot-wrong-answer"
-        >
-          {wrongMessage}
-        </p>
-      ) : null}
+          {wrongMessage ? (
+            <p
+              role="alert"
+              className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+              data-testid="forgot-wrong-answer"
+            >
+              {wrongMessage}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <PasswordField
+            label={t("applock.forgot.modal.new_password_label")}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+            autoFocus
+            hint={t("applock.setup.password_hint").replace(
+              "{min}",
+              String(MIN_PASSWORD_LEN),
+            )}
+            error={tooShort ? t("applock.error.too_short") : null}
+            showLabel={t("applock.field.show")}
+            hideLabel={t("applock.field.hide")}
+          />
+          <PasswordField
+            label={t("applock.forgot.modal.confirm_password_label")}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            autoComplete="new-password"
+            error={mismatch ? t("applock.error.mismatch") : null}
+            showLabel={t("applock.field.show")}
+            hideLabel={t("applock.field.hide")}
+          />
+        </>
+      )}
 
       {error ? (
         <p
@@ -507,16 +554,29 @@ function SecurityQuestionRecoveryPanel({
         <Button variant="ghost" onClick={onClose} disabled={busy}>
           {t("applock.forgot.modal.cancel")}
         </Button>
-        <Button
-          variant="primary"
-          onClick={onSubmit}
-          disabled={!canSubmit}
-          data-testid="forgot-submit"
-        >
-          {busy
-            ? t("applock.forgot.modal.submitting")
-            : t("applock.forgot.modal.submit")}
-        </Button>
+        {stage === "answer" ? (
+          <Button
+            variant="primary"
+            onClick={onVerifyAnswer}
+            disabled={!canVerifyAnswer}
+            data-testid="forgot-verify-answer"
+          >
+            {busy
+              ? t("applock.forgot.modal.submitting")
+              : t("applock.forgot.modal.verify_cta")}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            onClick={onResetPassword}
+            disabled={!canResetPassword}
+            data-testid="forgot-submit"
+          >
+            {busy
+              ? t("applock.forgot.modal.submitting")
+              : t("applock.forgot.modal.submit")}
+          </Button>
+        )}
       </div>
     </div>
   );

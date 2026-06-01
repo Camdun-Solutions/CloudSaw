@@ -232,6 +232,8 @@
   "applock.forgot.modal.confirm_password_label": "确认新密码",
   "applock.forgot.modal.submit": "重置密码",
   "applock.forgot.modal.submitting": "正在验证…",
+  "applock.forgot.modal.verify_cta": "继续",
+  "applock.forgot.modal.answer_verified": "答案正确。请设置新的主密码——旧密码不会显示。",
   "applock.forgot.modal.wrong_answer": "答案不正确。还剩 {remaining} 次（共 {max} 次）。",
   "applock.forgot.modal.too_many_attempts": "错误次数过多，安全问题恢复方式已被冻结。您可以重置应用从零开始，但会清除所有本地数据。",
   "applock.forgot.modal.reset_button": "重置应用",

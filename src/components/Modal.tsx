@@ -32,16 +32,38 @@ export default function Modal({
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
+  // Escape-to-close listener. Re-subscribes whenever `onClose`'s
+  // identity changes (call sites pass inline closures), which is
+  // harmless for an event listener.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKey);
-    // Move focus into the dialog so keyboard users land inside it.
-    dialogRef.current?.focus();
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  // Move focus into the dialog ONCE per open, so keyboard users land
+  // inside it. This MUST NOT depend on `onClose`: call sites pass a
+  // fresh inline closure every render, so folding the focus call into
+  // the Escape effect above (its old home) re-ran `focus()` on every
+  // parent re-render — including the re-render each keystroke triggers
+  // in a controlled input. That yanked the caret out of text fields
+  // after every character (the "RESET field exits input after every
+  // letter" bug). Keying solely on `open` runs it only on the
+  // open transition.
+  useEffect(() => {
+    if (!open) return;
+    // Don't steal focus from an element that already grabbed it inside
+    // the dialog (e.g. an `autoFocus` confirm input) — only pull focus
+    // in when it's still outside, so keyboard users land in the dialog
+    // without overriding an intentional inner autofocus.
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      dialog.focus();
+    }
+  }, [open]);
 
   // QA FINDING-004: lock body scroll while any modal is open so the
   // page underneath can't be scroll-jacked behind the dialog. Uses a

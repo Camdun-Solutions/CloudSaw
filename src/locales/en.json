@@ -239,6 +239,8 @@
   "applock.forgot.modal.confirm_password_label": "Confirm new password",
   "applock.forgot.modal.submit": "Reset password",
   "applock.forgot.modal.submitting": "Verifying…",
+  "applock.forgot.modal.verify_cta": "Continue",
+  "applock.forgot.modal.answer_verified": "Answer accepted. Choose a new master password — the old one is not revealed.",
   "applock.forgot.modal.wrong_answer": "That answer didn't match. {remaining} of {max} attempts remaining.",
   "applock.forgot.modal.too_many_attempts": "Too many wrong answers. The security-question path is now blocked. You can reset the app and start fresh — this wipes all local data.",
   "applock.forgot.modal.reset_button": "Reset Application",

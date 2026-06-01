@@ -251,7 +251,10 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
       {/* PR #75: sticky-top page header so the title bar stays
           visible while body content scrolls underneath. z-20 sits
           below the floating TopNav chip (z-30). */}
-      <header className="sticky top-0 z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5">
+      <header
+        style={{ top: "var(--cloudsaw-banner-h)" }}
+        className="sticky z-20 border-b border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-8 py-5"
+      >
         <div className="flex items-center gap-3">
           <Logo size="sm" />
           <div className="flex flex-col">
@@ -288,7 +291,6 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
           </div>
           <Button
             variant="primary"
-            size="lg"
             onClick={() => openScanModal()}
             disabled={!hasAccounts}
             data-testid="dashboard-scan-now"
