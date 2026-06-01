@@ -85,24 +85,33 @@ type StatusFilter = "any" | FindingStatus;
  *  Resolved findings win regardless of severity — they get the
  *  "well-configured" green border. Open findings get the
  *  severity-ranked colors per PR #51's spec. */
-function severityBorder(sev: Severity, status: FindingStatus): string {
-  if (status === "resolved") return "border-l-saw-green";
+/** PR #101 — return the literal hex for the severity border so the
+ *  rendered `<li>` can drive `style={{ borderLeftColor: … }}`
+ *  directly. Earlier rev returned a Tailwind class
+ *  (`border-l-saw-yellow` etc.) but JIT purging — and apparently
+ *  some live build caches — were generating the bordered output
+ *  for only the pre-existing colors (saw-red, saw-gold, saw-green),
+ *  so low + informational rows came out with no visible border.
+ *  Inline style sidesteps purging entirely. The hex values mirror
+ *  the saw-* tokens in tailwind.config.ts. */
+function severityBorderColor(sev: Severity, status: FindingStatus): string {
+  if (status === "resolved") return "#22A06B"; // saw-green
   switch (sev) {
     case "critical":
     case "high":
-      return "border-l-saw-red";
+      return "#E63946"; // saw-red
     case "medium":
-      return "border-l-saw-gold";
+      return "#F2B705"; // saw-gold (orange-amber)
     case "low":
       // PR #87 — Low used to share the grey-400 border with
       // informational. Yellow distinguishes it as its own
       // severity band instead of "secondary informational".
-      return "border-l-saw-yellow";
+      return "#E2C200"; // saw-yellow
     case "informational":
       // PR #87 — Informational moves from grey to navy so it stops
       // collapsing visually into chrome-grey (the row separator,
       // version footer, etc. are all grey-400/500).
-      return "border-l-saw-navy";
+      return "#1F4E8A"; // saw-navy
   }
 }
 
@@ -758,12 +767,22 @@ function FindingRow({
   // PR #88 — The severity-coded left border used to paint on every
   // row. The user found that visually noisy and asked that it only
   // appear on the currently-selected (drawer-open) row. Unselected
-  // rows still get a flat 4px left padding spacer so clicking
-  // between selections doesn't shift row content horizontally as
-  // the border appears and disappears.
-  const borderClass = selected
-    ? severityBorder(finding.severity, finding.status)
-    : "border-l-transparent";
+  // rows still get a flat 4px left spacer (transparent border) so
+  // clicking between selections doesn't shift row content
+  // horizontally as the border appears and disappears.
+  //
+  // PR #101 — Switched from Tailwind class (`border-l-saw-yellow`,
+  // `border-l-saw-navy`) to inline `style` color because some live
+  // builds only ever generated CSS for the pre-#87 colors (red,
+  // gold, green), leaving low + informational rows with a
+  // class-but-no-CSS state. The user observed this as "the border
+  // only shows on the topmost row" because the topmost row in a
+  // mixed list is usually high (saw-red, which DID have CSS), while
+  // low/informational rows further down silently no-op'd. Inline
+  // hex bypasses the purge cycle entirely.
+  const borderColor = selected
+    ? severityBorderColor(finding.severity, finding.status)
+    : "transparent";
   // PR #85 — When the drawer is open for this row, paint it with
   // the same surface the row uses on hover so the user can see at a
   // glance which finding the drawer is showing. The non-modal
@@ -775,7 +794,8 @@ function FindingRow({
     : "bg-saw-white dark:bg-saw-grey-dark";
   return (
     <li
-      className={`border-l-4 ${borderClass} ${rowBg}`}
+      className={`border-l-4 ${rowBg}`}
+      style={{ borderLeftColor: borderColor }}
       data-testid="finding-row"
       aria-selected={selected}
     >
