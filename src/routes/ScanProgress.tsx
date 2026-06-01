@@ -41,7 +41,15 @@ type Props = {
    */
   account?: Account | null;
   onClose: () => void;
-  onScanFinished: () => Promise<void>;
+  /** Called once when the scan reaches a terminal state. Receives the
+   *  terminal record so the caller can route it through `finalizeScan`
+   *  (carrying success/failure status for the desktop notification). */
+  onScanFinished: (record: ScanRecord) => Promise<void>;
+  /** Optional. Called with the running scan's id when the user clicks
+   *  "Continue in background", just before the modal closes, so a
+   *  process-lifetime watcher can keep tracking it to completion. When
+   *  omitted, backgrounding simply closes the modal (legacy behavior). */
+  onRunInBackground?: (scanId: string) => void;
   /** Optional. When provided, the AccountPicker shows a CTA in its
    *  no-accounts empty state ("Go to Settings → Accounts") and on
    *  disabled (role-not-provisioned) rows ("Set up scanner role").
@@ -73,6 +81,7 @@ export default function ScanProgressModal({
   account: prebound,
   onClose,
   onScanFinished,
+  onRunInBackground,
   onGoToAccounts,
 }: Props) {
   const t = useT();
@@ -132,7 +141,7 @@ export default function ScanProgressModal({
           if (isTerminalScanStatus(next.status)) {
             stopPolling();
             setPhase({ kind: "terminal", availability, record: next });
-            await onScanFinished();
+            await onScanFinished(next);
           } else {
             setPhase({ kind: "running", availability, record: next });
             schedulePoll(scanId, availability);
@@ -161,7 +170,7 @@ export default function ScanProgressModal({
       const initial = await ipc.scannerRunScan(account.aws_account_id);
       if (isTerminalScanStatus(initial.status)) {
         setPhase({ kind: "terminal", availability, record: initial });
-        await onScanFinished();
+        await onScanFinished(initial);
       } else {
         setPhase({ kind: "running", availability, record: initial });
         schedulePoll(initial.scan_id, availability);
@@ -184,13 +193,24 @@ export default function ScanProgressModal({
         availability: phase.availability,
         record: next,
       });
-      await onScanFinished();
+      await onScanFinished(next);
     } catch (err) {
       setError(formatError(err));
     } finally {
       setCanceling(false);
     }
   }, [phase, formatError, onScanFinished, stopPolling]);
+
+  // "Continue in background": hand the running scan_id to the caller's
+  // background watcher (so its completion is still detected after this
+  // modal unmounts) and then close. Falls back to a plain close when no
+  // watcher was provided.
+  const handleRunInBackground = useCallback(() => {
+    if (phase.kind === "running") {
+      onRunInBackground?.(phase.record.scan_id);
+    }
+    onClose();
+  }, [phase, onRunInBackground, onClose]);
 
   // When no account is bound yet, render the in-modal picker so the
   // user can choose one. The picker resolves to setPicked(account),
@@ -234,6 +254,7 @@ export default function ScanProgressModal({
         onClose,
         onStartScan,
         onCancel,
+        onBackground: handleRunInBackground,
       })}
     >
       <div className="flex flex-col gap-4">
@@ -273,6 +294,7 @@ function renderFooter({
   onClose,
   onStartScan,
   onCancel,
+  onBackground,
 }: {
   phase: Phase;
   canceling: boolean;
@@ -280,6 +302,7 @@ function renderFooter({
   onClose: () => void;
   onStartScan: () => void;
   onCancel: () => void;
+  onBackground: () => void;
 }) {
   switch (phase.kind) {
     case "detecting":
@@ -322,7 +345,7 @@ function renderFooter({
         <>
           <Button
             variant="ghost"
-            onClick={onClose}
+            onClick={onBackground}
             data-testid="scanner-close"
           >
             {t("scanner.scan.run_in_background")}
@@ -606,12 +629,22 @@ function DetectionSection({ phase }: { phase: Phase }) {
   );
 }
 
-function ScanRecordSection({
+/** Renders a scan's status, timing, warning/failure codes, and — for
+ *  failed scans — the failure hint plus a "Show scan files" button that
+ *  reveals the raw output + error log. Exported so the Dashboard scan
+ *  history can show the SAME details (same error message + log link) in
+ *  its row-details modal as the live scan modal does. */
+export function ScanRecordSection({
   record,
   includeFinishedAt,
+  hideHandoff = false,
 }: {
   record: ScanRecord;
   includeFinishedAt: boolean;
+  /** Suppress the live-flow "findings ready to be parsed" handoff line.
+   *  The history details modal sets this — that message is only
+   *  meaningful in the live scan flow. */
+  hideHandoff?: boolean;
 }) {
   const t = useT();
   const handleIpcError = useIpcError();
@@ -704,8 +737,9 @@ function ScanRecordSection({
         </div>
       ) : null}
 
-      {record.status === "complete" ||
-      record.status === "complete_with_warnings" ? (
+      {!hideHandoff &&
+      (record.status === "complete" ||
+        record.status === "complete_with_warnings") ? (
         <p
           className="rounded-card bg-saw-grey-50 dark:bg-saw-black px-3 py-2 text-small text-saw-grey-800 dark:text-saw-beige"
           data-testid="scanner-handoff"
