@@ -1,19 +1,26 @@
 // The unlock gate. Shown when the app is locked but a password has been set.
 //
-// Three paths:
+// Recovery paths (PR #101 adds the security-question option):
 //   * Password input — always available.
 //   * Biometric button — visible only when biometrics is enabled AND the
 //     platform reports availability.
-//   * "Forgot password?" — opens the recovery dialog, which triggers the OS
-//     identity prompt (Windows Hello / device password / passkey) and, on
-//     success, lets the user set a new password without revealing the old one.
+//   * "Forgot password?" — opens the recovery dialog. Two sub-paths inside
+//     the dialog, both end with the user setting a new password and the
+//     session being unlocked:
+//       (a) Security question. The user answers a previously-configured
+//           question. After three wrong answers, the modal pivots to a
+//           "Reset Application" button (same wipe as Settings → Reset).
+//       (b) OS identity (Windows Hello / device PIN / passkey). Shown
+//           when biometrics/identity is available on the device.
+//     If neither path is available, the link is disabled and the tooltip
+//     explains the user must remember their password or reinstall.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { Button, Logo, Modal, PasswordField } from "@/components";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
-import { ipc } from "@/lib/ipc";
+import { ipc, type SecurityQuestionVerdict } from "@/lib/ipc";
 import { useLock } from "@/stores/lock";
 
 const MIN_PASSWORD_LEN = 8;
@@ -33,7 +40,12 @@ export default function UnlockScreen() {
     !!state?.settings.biometric_enabled &&
     state?.biometric_availability === "Available";
 
-  const recoveryAvailable = !!state?.recovery_available;
+  const osRecoveryAvailable = !!state?.recovery_available;
+  const securityQuestionSet = !!state?.security_question_set;
+  // The Forgot Password link is now enabled whenever EITHER recovery path
+  // is configured. The modal itself picks which sub-flow to show based on
+  // what's available.
+  const recoveryAvailable = osRecoveryAvailable || securityQuestionSet;
 
   // Auto-trigger biometric on mount when it's the user's primary path. We
   // gate behind a one-shot flag so a denied prompt doesn't re-trigger in a
@@ -144,7 +156,9 @@ export default function UnlockScreen() {
             title={
               recoveryAvailable
                 ? undefined
-                : t("applock.recovery.unavailable_hint")
+                : securityQuestionSet || osRecoveryAvailable
+                ? undefined
+                : t("applock.forgot.unavailable_no_question_no_biometric")
             }
             data-testid="unlock-forgot"
           >
@@ -160,19 +174,365 @@ export default function UnlockScreen() {
           setRecoveryOpen(false);
           await refresh();
         }}
+        securityQuestionSet={securityQuestionSet}
+        osRecoveryAvailable={osRecoveryAvailable}
       />
     </main>
   );
 }
 
+type RecoveryTab = "question" | "os_identity";
+
 function RecoveryDialog({
   open,
   onClose,
   onUnlocked,
+  securityQuestionSet,
+  osRecoveryAvailable,
 }: {
   open: boolean;
   onClose: () => void;
   onUnlocked: () => Promise<void>;
+  securityQuestionSet: boolean;
+  osRecoveryAvailable: boolean;
+}) {
+  const t = useT();
+
+  // Pick the default tab based on what's available. Prefer the
+  // security-question path when both are configured — it's the
+  // user-authored recovery factor and works offline / on machines
+  // without biometric hardware.
+  const defaultTab: RecoveryTab = useMemo(
+    () => (securityQuestionSet ? "question" : "os_identity"),
+    [securityQuestionSet],
+  );
+  const [tab, setTab] = useState<RecoveryTab>(defaultTab);
+
+  useEffect(() => {
+    if (open) setTab(defaultTab);
+  }, [open, defaultTab]);
+
+  const showTabs = securityQuestionSet && osRecoveryAvailable;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={
+        tab === "question"
+          ? t("applock.forgot.modal.title")
+          : t("applock.recovery.title")
+      }
+    >
+      {showTabs ? (
+        <div className="mb-4 flex gap-2 border-b border-saw-grey-200 dark:border-saw-grey-700">
+          <button
+            type="button"
+            onClick={() => setTab("question")}
+            className={
+              tab === "question"
+                ? "border-b-2 border-saw-red px-3 py-2 text-small font-medium text-saw-red"
+                : "px-3 py-2 text-small text-saw-grey-600 dark:text-saw-grey-400 hover:text-saw-grey-900 dark:hover:text-saw-beige"
+            }
+            data-testid="recovery-tab-question"
+          >
+            {t("applock.security_question.section.title")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("os_identity")}
+            className={
+              tab === "os_identity"
+                ? "border-b-2 border-saw-red px-3 py-2 text-small font-medium text-saw-red"
+                : "px-3 py-2 text-small text-saw-grey-600 dark:text-saw-grey-400 hover:text-saw-grey-900 dark:hover:text-saw-beige"
+            }
+            data-testid="recovery-tab-os"
+          >
+            {t("applock.recovery.title")}
+          </button>
+        </div>
+      ) : null}
+
+      {tab === "question" && securityQuestionSet ? (
+        <SecurityQuestionRecoveryPanel
+          onUnlocked={onUnlocked}
+          onClose={onClose}
+        />
+      ) : tab === "os_identity" && osRecoveryAvailable ? (
+        <OsIdentityRecoveryPanel onUnlocked={onUnlocked} onClose={onClose} />
+      ) : (
+        // Defensive: tab points at a path that became unavailable (e.g.
+        // the question was cleared from another window). Show a static
+        // hint rather than rendering an empty panel.
+        <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+          {t("applock.forgot.modal.not_configured")}
+        </p>
+      )}
+    </Modal>
+  );
+}
+
+/** Security-question recovery flow (PR #101).
+ *
+ *  Two stages inside the same panel:
+ *   1. Load the configured question from the backend, ask the user for
+ *      the answer + a new password, submit the atomic
+ *      `applock_recovery_unlock_via_question` IPC.
+ *   2. On `too_many_attempts`, swap the body for a Reset Application
+ *      prompt — three strikes blocks the question path until cleared.
+ */
+function SecurityQuestionRecoveryPanel({
+  onUnlocked,
+  onClose,
+}: {
+  onUnlocked: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const formatError = useIpcError();
+  const [question, setQuestion] = useState<string | null>(null);
+  const [questionErr, setQuestionErr] = useState<string | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [verdict, setVerdict] = useState<SecurityQuestionVerdict | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const q = await ipc.applockGetSecurityQuestion();
+        if (!cancelled) setQuestion(q);
+      } catch (e) {
+        if (!cancelled) setQuestionErr(formatError(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [formatError]);
+
+  const tooShort =
+    newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LEN;
+  const mismatch =
+    newPassword.length > 0 && confirm.length > 0 && newPassword !== confirm;
+  const lockedOut = verdict?.kind === "too_many_attempts";
+  const canSubmit =
+    !busy &&
+    !lockedOut &&
+    answer.trim().length >= 1 &&
+    newPassword.length >= MIN_PASSWORD_LEN &&
+    newPassword === confirm;
+
+  async function onSubmit() {
+    if (!canSubmit) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const v = await ipc.applockRecoveryUnlockViaQuestion(
+        answer.trim(),
+        newPassword,
+      );
+      setVerdict(v);
+      if (v.kind === "verified") {
+        setAnswer("");
+        setNewPassword("");
+        setConfirm("");
+        await onUnlocked();
+      }
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onReset() {
+    setResetBusy(true);
+    try {
+      // Same wipe + restart as Settings → Reset. The Promise never
+      // resolves in the happy path because the app restarts.
+      await ipc.systemResetApplication("RESET");
+    } catch (err) {
+      setError(formatError(err));
+      setResetBusy(false);
+    }
+  }
+
+  if (questionErr) {
+    return (
+      <div>
+        <p
+          role="alert"
+          className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+        >
+          {questionErr}
+        </p>
+        <div className="mt-4 flex justify-end">
+          <Button variant="ghost" onClick={onClose}>
+            {t("common.close")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (question === null) {
+    return (
+      <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+        {t("common.loading")}
+      </p>
+    );
+  }
+
+  if (lockedOut) {
+    // Three-strikes state: hide the form entirely and offer Reset
+    // Application as the only path forward.
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red">
+          {t("applock.forgot.modal.too_many_attempts")}
+        </p>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+          >
+            {error}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={onClose} disabled={resetBusy}>
+            {t("applock.forgot.modal.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={onReset}
+            disabled={resetBusy}
+            data-testid="forgot-reset-app"
+          >
+            {resetBusy
+              ? t("common.loading")
+              : t("applock.forgot.modal.reset_button")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const wrongMessage =
+    verdict?.kind === "wrong"
+      ? t("applock.forgot.modal.wrong_answer")
+          .replace("{remaining}", String(Math.max(0, verdict.max - verdict.attempts)))
+          .replace("{max}", String(verdict.max))
+      : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p>{t("applock.forgot.modal.explainer")}</p>
+
+      <div className="rounded-card bg-saw-grey-50 dark:bg-saw-grey-800 px-3 py-2">
+        <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+          {t("applock.security_question.field.question")}
+        </p>
+        <p
+          className="mt-1 text-body text-saw-grey-900 dark:text-saw-beige"
+          data-testid="forgot-question-text"
+        >
+          {question}
+        </p>
+      </div>
+
+      <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+        <span>{t("applock.forgot.modal.answer_label")}</span>
+        <input
+          type="text"
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          maxLength={200}
+          className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+          data-testid="forgot-answer-input"
+        />
+      </label>
+
+      <PasswordField
+        label={t("applock.forgot.modal.new_password_label")}
+        value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)}
+        autoComplete="new-password"
+        hint={t("applock.setup.password_hint").replace(
+          "{min}",
+          String(MIN_PASSWORD_LEN),
+        )}
+        error={tooShort ? t("applock.error.too_short") : null}
+        showLabel={t("applock.field.show")}
+        hideLabel={t("applock.field.hide")}
+      />
+      <PasswordField
+        label={t("applock.forgot.modal.confirm_password_label")}
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+        autoComplete="new-password"
+        error={mismatch ? t("applock.error.mismatch") : null}
+        showLabel={t("applock.field.show")}
+        hideLabel={t("applock.field.hide")}
+      />
+
+      {wrongMessage ? (
+        <p
+          role="alert"
+          className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+          data-testid="forgot-wrong-answer"
+        >
+          {wrongMessage}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex justify-end gap-3">
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          {t("applock.forgot.modal.cancel")}
+        </Button>
+        <Button
+          variant="primary"
+          onClick={onSubmit}
+          disabled={!canSubmit}
+          data-testid="forgot-submit"
+        >
+          {busy
+            ? t("applock.forgot.modal.submitting")
+            : t("applock.forgot.modal.submit")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** OS-identity recovery flow (Contract 02 original recovery path).
+ *
+ *  Unchanged behavior from PR #100 and earlier — extracted into its own
+ *  sub-component now so it can sit alongside the security-question panel
+ *  inside the same Forgot Password modal. */
+function OsIdentityRecoveryPanel({
+  onUnlocked,
+  onClose,
+}: {
+  onUnlocked: () => Promise<void>;
+  onClose: () => void;
 }) {
   const t = useT();
   const formatError = useIpcError();
@@ -180,15 +540,6 @@ function RecoveryDialog({
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      setNewPassword("");
-      setConfirm("");
-      setError(null);
-      setBusy(false);
-    }
-  }, [open]);
 
   const tooShort =
     newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LEN;
@@ -214,59 +565,51 @@ function RecoveryDialog({
   }
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={t("applock.recovery.title")}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            onClick={onSubmit}
-            disabled={!canSubmit}
-            data-testid="recovery-submit"
-          >
-            {busy ? t("applock.recovery.busy") : t("applock.recovery.submit")}
-          </Button>
-        </>
-      }
-    >
+    <div className="flex flex-col gap-4">
       <p>{t("applock.recovery.explainer")}</p>
-      <div className="mt-4 flex flex-col gap-4">
-        <PasswordField
-          label={t("applock.field.new_password")}
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          autoComplete="new-password"
-          hint={t("applock.setup.password_hint").replace(
-            "{min}",
-            String(MIN_PASSWORD_LEN),
-          )}
-          error={tooShort ? t("applock.error.too_short") : null}
-          showLabel={t("applock.field.show")}
-          hideLabel={t("applock.field.hide")}
-        />
-        <PasswordField
-          label={t("applock.field.confirm_password")}
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          autoComplete="new-password"
-          error={mismatch ? t("applock.error.mismatch") : null}
-          showLabel={t("applock.field.show")}
-          hideLabel={t("applock.field.hide")}
-        />
-        {error ? (
-          <p
-            role="alert"
-            className="rounded-card bg-saw-grey-100 px-3 py-2 text-small text-saw-red"
-          >
-            {error}
-          </p>
-        ) : null}
+      <PasswordField
+        label={t("applock.field.new_password")}
+        value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)}
+        autoComplete="new-password"
+        hint={t("applock.setup.password_hint").replace(
+          "{min}",
+          String(MIN_PASSWORD_LEN),
+        )}
+        error={tooShort ? t("applock.error.too_short") : null}
+        showLabel={t("applock.field.show")}
+        hideLabel={t("applock.field.hide")}
+      />
+      <PasswordField
+        label={t("applock.field.confirm_password")}
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+        autoComplete="new-password"
+        error={mismatch ? t("applock.error.mismatch") : null}
+        showLabel={t("applock.field.show")}
+        hideLabel={t("applock.field.hide")}
+      />
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-card bg-saw-grey-100 px-3 py-2 text-small text-saw-red"
+        >
+          {error}
+        </p>
+      ) : null}
+      <div className="flex justify-end gap-3">
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          variant="primary"
+          onClick={onSubmit}
+          disabled={!canSubmit}
+          data-testid="recovery-submit"
+        >
+          {busy ? t("applock.recovery.busy") : t("applock.recovery.submit")}
+        </Button>
       </div>
-    </Modal>
+    </div>
   );
 }

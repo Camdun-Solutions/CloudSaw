@@ -380,6 +380,10 @@ export default function Settings({
                 so the duplicate button was redundant. */}
           </div>
         </div>
+        {/* PR #101 — security-question recovery (Contract 02 addendum).
+            Sits inside the same App Lock panel as a labelled subsection
+            so users find it next to the change-password button. */}
+        <SecurityQuestionSubsection />
       </section>
       )}
 
@@ -1345,6 +1349,277 @@ function ChangePasswordDialog({
         ) : null}
       </div>
     </Modal>
+  );
+}
+
+// --- Security-question subsection (PR #101) -----------------------------
+//
+// Lives inside the App Lock panel as a sibling block below the period /
+// biometric / change-password row. Two states — "configured" (shows the
+// stored question text + Edit / Remove) and "unconfigured" (shows the form
+// to set one). Edits use the same form view; saving overwrites both the
+// question and the answer hash atomically.
+
+function SecurityQuestionSubsection() {
+  const t = useT();
+  const formatError = useIpcError();
+  const toast = useToast();
+  const { state, refresh } = useLock();
+
+  const [storedQuestion, setStoredQuestion] = useState<string | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [mode, setMode] = useState<"view" | "edit">("view");
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [showAnswer, setShowAnswer] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  const hasQuestion = !!state?.security_question_set;
+
+  // Hydrate the stored question text. We deliberately don't bundle this
+  // into `applock_get_state` (the global lock state) because that would
+  // surface the question on the unlock screen before the user has clicked
+  // Forgot password. So we fetch it lazily here from the Settings panel.
+  const loadQuestion = useCallback(async () => {
+    if (!hasQuestion) {
+      setStoredQuestion(null);
+      return;
+    }
+    try {
+      const q = await ipc.applockGetSecurityQuestion();
+      setStoredQuestion(q);
+    } catch (e) {
+      setLoadErr(formatError(e));
+    }
+  }, [formatError, hasQuestion]);
+
+  useEffect(() => {
+    void loadQuestion();
+  }, [loadQuestion]);
+
+  // When the user enters edit mode (or initial "no question set" state),
+  // make sure the form fields are blank. Editing an existing question
+  // requires re-entering the answer — we never round-trip a hash back.
+  function startEdit() {
+    setQuestion(storedQuestion ?? "");
+    setAnswer("");
+    setShowAnswer(false);
+    setSaveErr(null);
+    setMode("edit");
+  }
+
+  function cancelEdit() {
+    setQuestion("");
+    setAnswer("");
+    setShowAnswer(false);
+    setSaveErr(null);
+    setMode("view");
+  }
+
+  const trimmedQ = question.trim();
+  const trimmedA = answer.trim();
+  const canSave =
+    !saving && trimmedQ.length >= 4 && trimmedA.length >= 1;
+
+  async function save() {
+    if (!canSave) return;
+    setSaving(true);
+    setSaveErr(null);
+    try {
+      await ipc.applockSetSecurityQuestion(trimmedQ, trimmedA);
+      setQuestion("");
+      setAnswer("");
+      setShowAnswer(false);
+      setMode("view");
+      await refresh();
+      await loadQuestion();
+      toast.success(t("toast.applock_security_question_saved"));
+    } catch (e) {
+      setSaveErr(formatError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function clearQuestion() {
+    setSaving(true);
+    setSaveErr(null);
+    try {
+      await ipc.applockClearSecurityQuestion();
+      setStoredQuestion(null);
+      setConfirmClearOpen(false);
+      await refresh();
+      toast.success(t("toast.applock_security_question_cleared"));
+    } catch (e) {
+      setSaveErr(formatError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="mt-8 border-t border-saw-grey-200 dark:border-saw-grey-700 pt-6"
+      data-testid="settings-security-question"
+    >
+      <h3 className="text-h4 font-semibold text-saw-grey-900 dark:text-saw-beige">
+        {t("applock.security_question.section.title")}
+      </h3>
+      <p className="mt-1 text-small text-saw-grey-600 dark:text-saw-grey-400">
+        {t("applock.security_question.section.description")}
+      </p>
+
+      {loadErr ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+        >
+          {loadErr}
+        </p>
+      ) : null}
+
+      {mode === "view" ? (
+        <div className="mt-4 flex flex-col gap-3">
+          {hasQuestion && storedQuestion ? (
+            <div className="rounded-card bg-saw-grey-50 dark:bg-saw-grey-800 px-3 py-2">
+              <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+                {t("applock.security_question.status.set")}
+              </p>
+              <p
+                className="mt-1 text-body text-saw-grey-900 dark:text-saw-beige"
+                data-testid="settings-security-question-text"
+              >
+                {storedQuestion}
+              </p>
+            </div>
+          ) : (
+            <p className="text-small text-saw-grey-600 dark:text-saw-grey-400">
+              {t("applock.security_question.status.unset")}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-3">
+            <Button
+              variant="secondary"
+              onClick={startEdit}
+              data-testid="settings-security-question-edit"
+            >
+              {hasQuestion
+                ? t("applock.security_question.edit")
+                : t("applock.security_question.save")}
+            </Button>
+            {hasQuestion ? (
+              <Button
+                variant="ghost"
+                onClick={() => setConfirmClearOpen(true)}
+                data-testid="settings-security-question-clear"
+              >
+                {t("applock.security_question.clear")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 flex flex-col gap-4">
+          <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+            <span>{t("applock.security_question.field.question")}</span>
+            <input
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              maxLength={200}
+              autoFocus
+              placeholder={t("applock.security_question.field.question_hint")}
+              className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+              data-testid="settings-security-question-input"
+            />
+          </label>
+          {/* The answer field is treated as sensitive: hidden by default,
+              show/hide toggle next to it, and never logged. We don't use
+              PasswordField because the autocomplete semantics differ —
+              "security-answer" tells the browser not to offer to save it
+              alongside passwords. */}
+          <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+            <span>{t("applock.security_question.field.answer")}</span>
+            <div className="relative">
+              <input
+                type={showAnswer ? "text" : "password"}
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                maxLength={200}
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 pr-16 text-body text-saw-grey-900 dark:text-saw-beige"
+                data-testid="settings-security-answer-input"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAnswer((s) => !s)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-small text-saw-grey-600 dark:text-saw-grey-400 hover:text-saw-grey-900 dark:hover:text-saw-beige"
+              >
+                {showAnswer
+                  ? t("applock.security_question.field.hide_answer")
+                  : t("applock.security_question.field.show_answer")}
+              </button>
+            </div>
+            <span className="text-small text-saw-grey-500 dark:text-saw-grey-400">
+              {t("applock.security_question.field.answer_hint")}
+            </span>
+          </label>
+
+          {saveErr ? (
+            <p
+              role="alert"
+              className="rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-3 py-2 text-small text-saw-red"
+            >
+              {saveErr}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap gap-3">
+            <Button
+              variant="primary"
+              onClick={save}
+              disabled={!canSave}
+              data-testid="settings-security-question-save"
+            >
+              {saving ? t("common.loading") : t("applock.security_question.save")}
+            </Button>
+            <Button variant="ghost" onClick={cancelEdit} disabled={saving}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Modal
+        open={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        title={t("applock.security_question.confirm_clear")}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              onClick={() => setConfirmClearOpen(false)}
+              disabled={saving}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={clearQuestion}
+              disabled={saving}
+              data-testid="settings-security-question-clear-confirm"
+            >
+              {t("applock.security_question.clear")}
+            </Button>
+          </>
+        }
+      >
+        <p>{t("applock.security_question.confirm_clear_body")}</p>
+      </Modal>
+    </div>
   );
 }
 

@@ -18,7 +18,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
 
-use cloudsaw_lib::applock::{self, LockPeriod, LockSettings, SessionState};
+use cloudsaw_lib::applock::{
+    self, LockPeriod, LockSettings, SecurityQuestionVerdict, SessionState, MAX_SECURITY_ATTEMPTS,
+};
 use cloudsaw_lib::db::migrations;
 use cloudsaw_lib::errors::AppError;
 
@@ -385,4 +387,224 @@ fn password_change_keeps_session_unlocked_with_new_password() {
     // The new password is now the one that works on a future unlock.
     applock::lock(&s);
     applock::unlock(&s, pw("brandnewpw")).unwrap();
+}
+
+// --- PR #101 — security-question recovery -------------------------------
+
+#[test]
+fn security_question_not_configured_by_default() {
+    let _sb = Sandbox::new("sq_default");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    let state = applock::get_state(&s).unwrap();
+    assert!(
+        !state.security_question_set,
+        "fresh app must report security_question_set = false"
+    );
+    assert_eq!(applock::get_security_question().unwrap(), None);
+}
+
+#[test]
+fn security_question_set_and_clear_round_trip() {
+    let _sb = Sandbox::new("sq_round_trip");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+
+    applock::set_security_question(
+        "Mother's maiden name?".to_string(),
+        Zeroizing::new("Smith".to_string()),
+    )
+    .unwrap();
+    assert_eq!(
+        applock::get_security_question().unwrap(),
+        Some("Mother's maiden name?".to_string())
+    );
+    assert!(applock::get_state(&s).unwrap().security_question_set);
+
+    applock::clear_security_question().unwrap();
+    assert_eq!(applock::get_security_question().unwrap(), None);
+    assert!(!applock::get_state(&s).unwrap().security_question_set);
+}
+
+#[test]
+fn security_answer_verification_is_case_and_whitespace_insensitive() {
+    let _sb = Sandbox::new("sq_case");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question(
+        "What's the magic word?".to_string(),
+        Zeroizing::new("Acorn".to_string()),
+    )
+    .unwrap();
+
+    // Case + whitespace differences must still verify.
+    let v = applock::verify_security_answer(Zeroizing::new("  acorn  ".to_string())).unwrap();
+    assert!(matches!(v, SecurityQuestionVerdict::Verified));
+
+    // Truly different answer fails.
+    let v = applock::verify_security_answer(Zeroizing::new("wrong".to_string())).unwrap();
+    assert!(matches!(v, SecurityQuestionVerdict::Wrong { .. }));
+}
+
+#[test]
+fn security_answer_three_strikes_blocks_even_correct_answer() {
+    let _sb = Sandbox::new("sq_three_strikes");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+
+    // Burn through `MAX_SECURITY_ATTEMPTS` wrong answers.
+    for i in 0..MAX_SECURITY_ATTEMPTS {
+        let v = applock::verify_security_answer(Zeroizing::new(format!("wrong{i}"))).unwrap();
+        if i + 1 < MAX_SECURITY_ATTEMPTS {
+            assert!(matches!(v, SecurityQuestionVerdict::Wrong { .. }));
+        } else {
+            assert_eq!(v, SecurityQuestionVerdict::TooManyAttempts);
+        }
+    }
+
+    // Even with a correct answer, we must stay locked out — the server-side
+    // gate is the source of truth and would otherwise be bypassable by
+    // a hostile IPC client that races attempts.
+    let v = applock::verify_security_answer(Zeroizing::new("Acorn".to_string())).unwrap();
+    assert_eq!(v, SecurityQuestionVerdict::TooManyAttempts);
+
+    // Clearing the question resets the counter.
+    applock::clear_security_question().unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+    let v = applock::verify_security_answer(Zeroizing::new("Acorn".to_string())).unwrap();
+    assert!(matches!(v, SecurityQuestionVerdict::Verified));
+}
+
+#[test]
+fn security_answer_correct_resets_attempt_counter() {
+    let _sb = Sandbox::new("sq_reset_counter");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+
+    // Two wrong answers — counter at 2, still below ceiling.
+    let _ = applock::verify_security_answer(Zeroizing::new("x".to_string())).unwrap();
+    let _ = applock::verify_security_answer(Zeroizing::new("y".to_string())).unwrap();
+
+    // Correct answer — counter resets to 0.
+    let v = applock::verify_security_answer(Zeroizing::new("acorn".to_string())).unwrap();
+    assert!(matches!(v, SecurityQuestionVerdict::Verified));
+
+    // Now we should be able to absorb another MAX_SECURITY_ATTEMPTS wrong
+    // answers before the gate trips, proving the counter really reset.
+    for _ in 0..(MAX_SECURITY_ATTEMPTS - 1) {
+        let v = applock::verify_security_answer(Zeroizing::new("nope".to_string())).unwrap();
+        assert!(matches!(v, SecurityQuestionVerdict::Wrong { .. }));
+    }
+}
+
+#[test]
+fn recovery_unlock_via_question_installs_new_password() {
+    let _sb = Sandbox::new("sq_recovery");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+    // Lock the session to mirror the unlock-screen flow.
+    applock::lock(&s);
+
+    let v = applock::recovery_unlock_via_question(
+        &s,
+        Zeroizing::new("Acorn".to_string()),
+        Zeroizing::new("newpassword123".to_string()),
+    )
+    .unwrap();
+    assert_eq!(v, SecurityQuestionVerdict::Verified);
+    assert!(!applock::is_locked(&s), "recovery must unlock the session");
+
+    // The new password works; the old one no longer does.
+    applock::lock(&s);
+    let err = applock::unlock(&s, pw("originalpw")).unwrap_err();
+    assert!(matches!(err, AppError::PasswordRejected));
+    applock::unlock(&s, pw("newpassword123")).unwrap();
+}
+
+#[test]
+fn recovery_unlock_via_question_with_wrong_answer_does_not_change_password() {
+    let _sb = Sandbox::new("sq_recovery_wrong");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+    applock::lock(&s);
+
+    let v = applock::recovery_unlock_via_question(
+        &s,
+        Zeroizing::new("wrong".to_string()),
+        Zeroizing::new("newpassword123".to_string()),
+    )
+    .unwrap();
+    assert!(matches!(v, SecurityQuestionVerdict::Wrong { .. }));
+    assert!(
+        applock::is_locked(&s),
+        "wrong answer must leave session locked"
+    );
+
+    // Original password must still work.
+    applock::unlock(&s, pw("originalpw")).unwrap();
+}
+
+#[test]
+fn security_question_refused_without_master_password() {
+    let _sb = Sandbox::new("sq_no_master");
+    // Don't call set_master_password — we're in first-run state.
+    let err = applock::set_security_question(
+        "Pet name?".to_string(),
+        Zeroizing::new("Acorn".to_string()),
+    )
+    .unwrap_err();
+    assert!(matches!(err, AppError::NotConfigured));
+}
+
+#[test]
+fn security_question_validates_input_lengths() {
+    let _sb = Sandbox::new("sq_validation");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+
+    // Too-short question (< 4 chars).
+    let err = applock::set_security_question("ab".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap_err();
+    assert!(matches!(err, AppError::InvalidInput(_)));
+
+    // Whitespace-only answer normalizes to empty.
+    let err =
+        applock::set_security_question("Question?".to_string(), Zeroizing::new("   ".to_string()))
+            .unwrap_err();
+    assert!(matches!(err, AppError::InvalidInput(_)));
+}
+
+#[test]
+fn security_question_answer_hash_is_argon2_not_plaintext() {
+    let sb = Sandbox::new("sq_hash_shape");
+    let s = SessionState::new();
+    applock::set_master_password(&s, pw("originalpw")).unwrap();
+    applock::set_security_question("Pet name?".to_string(), Zeroizing::new("Acorn".to_string()))
+        .unwrap();
+
+    let conn = Connection::open(sb.db_path()).unwrap();
+    let stored: String = conn
+        .query_row(
+            "SELECT security_answer_hash FROM app_lock WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        stored.starts_with("$argon2id$"),
+        "answer hash must be a PHC argon2id string, got: {stored}"
+    );
+    assert!(
+        !stored.to_lowercase().contains("acorn"),
+        "plaintext answer must never appear in the stored hash"
+    );
 }

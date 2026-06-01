@@ -12,8 +12,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::db::paths::app_data_dir;
 use crate::errors::AppError;
 
-/// Snapshot of the persisted lock state. All fields except `password_hash` are
-/// safe to surface to the UI (the hash never crosses IPC).
+/// Snapshot of the persisted lock state. Hashes never cross IPC; the
+/// question itself is safe to surface (it's user-authored prompt text, not
+/// a secret).
 #[derive(Debug, Clone)]
 pub struct AppLockRow {
     pub password_hash: Option<String>,
@@ -22,6 +23,12 @@ pub struct AppLockRow {
     /// `Some(n>0)` is the timed period in seconds.
     pub lock_period_seconds: Option<i64>,
     pub last_unlocked_at: Option<DateTime<Utc>>,
+    /// PR #101 — optional security-question recovery (Contract 02 addendum).
+    /// Both `security_question` and `security_answer_hash` are set or cleared
+    /// together; neither half ever exists alone.
+    pub security_question: Option<String>,
+    pub security_answer_hash: Option<String>,
+    pub security_attempts: i64,
 }
 
 fn db_path() -> Result<std::path::PathBuf, AppError> {
@@ -41,7 +48,8 @@ pub fn read() -> Result<AppLockRow, AppError> {
 pub fn read_with(conn: &Connection) -> Result<AppLockRow, AppError> {
     let row = conn
         .query_row(
-            "SELECT password_hash, biometric_enabled, lock_period_seconds, last_unlocked_at
+            "SELECT password_hash, biometric_enabled, lock_period_seconds, last_unlocked_at,
+                    security_question, security_answer_hash, security_attempts
              FROM app_lock WHERE id = 1",
             [],
             |r| {
@@ -49,11 +57,17 @@ pub fn read_with(conn: &Connection) -> Result<AppLockRow, AppError> {
                 let biometric_enabled: i64 = r.get(1)?;
                 let lock_period_seconds: Option<i64> = r.get(2)?;
                 let last_unlocked_at: Option<String> = r.get(3)?;
+                let security_question: Option<String> = r.get(4)?;
+                let security_answer_hash: Option<String> = r.get(5)?;
+                let security_attempts: i64 = r.get(6)?;
                 Ok((
                     password_hash,
                     biometric_enabled != 0,
                     lock_period_seconds,
                     last_unlocked_at,
+                    security_question,
+                    security_answer_hash,
+                    security_attempts,
                 ))
             },
         )
@@ -74,6 +88,9 @@ pub fn read_with(conn: &Connection) -> Result<AppLockRow, AppError> {
         biometric_enabled: row.1,
         lock_period_seconds: row.2,
         last_unlocked_at,
+        security_question: row.4,
+        security_answer_hash: row.5,
+        security_attempts: row.6,
     })
 }
 
@@ -142,5 +159,70 @@ pub fn replace_password_hash_atomic(
         params![new_hash, Utc::now().to_rfc3339()],
     )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Set or replace the security question + Argon2id answer hash. Stored as a
+/// pair so the row never has one half without the other. The attempt counter
+/// resets to zero — a freshly-set question starts from a clean slate.
+pub fn set_security_question(question: &str, answer_phc: &str) -> Result<(), AppError> {
+    let conn = open()?;
+    conn.execute(
+        "UPDATE app_lock
+            SET security_question = ?1,
+                security_answer_hash = ?2,
+                security_attempts = 0,
+                updated_at = ?3
+          WHERE id = 1",
+        params![question, answer_phc, Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// Clear the security question, its answer hash, and the attempt counter in
+/// one shot. Used by both an explicit "remove" action and by the Reset flow.
+pub fn clear_security_question() -> Result<(), AppError> {
+    let conn = open()?;
+    conn.execute(
+        "UPDATE app_lock
+            SET security_question = NULL,
+                security_answer_hash = NULL,
+                security_attempts = 0,
+                updated_at = ?1
+          WHERE id = 1",
+        params![Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// Increment the wrong-answer counter and return the new value. The 3-strikes
+/// gate is enforced in Rust so a hostile IPC client can't bypass it by
+/// short-circuiting the frontend.
+pub fn bump_security_attempts() -> Result<i64, AppError> {
+    let mut conn = open()?;
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE app_lock
+            SET security_attempts = security_attempts + 1,
+                updated_at = ?1
+          WHERE id = 1",
+        params![Utc::now().to_rfc3339()],
+    )?;
+    let next: i64 = tx.query_row(
+        "SELECT security_attempts FROM app_lock WHERE id = 1",
+        [],
+        |r| r.get(0),
+    )?;
+    tx.commit()?;
+    Ok(next)
+}
+
+/// Reset the wrong-answer counter to zero (called after a correct answer).
+pub fn reset_security_attempts() -> Result<(), AppError> {
+    let conn = open()?;
+    conn.execute(
+        "UPDATE app_lock SET security_attempts = 0, updated_at = ?1 WHERE id = 1",
+        params![Utc::now().to_rfc3339()],
+    )?;
     Ok(())
 }

@@ -89,6 +89,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0015_ai_suggestions",
         include_str!("../../migrations/0015_ai_suggestions.sql"),
     ),
+    (
+        "0017_applock_security_question",
+        include_str!("../../migrations/0017_applock_security_question.sql"),
+    ),
 ];
 
 pub fn run(db_path: &Path) -> Result<(), AppError> {

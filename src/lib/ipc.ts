@@ -33,7 +33,23 @@ export type LockState = {
   settings: LockSettings;
   biometric_availability: BiometricAvailability;
   recovery_available: boolean;
+  /** PR #101 — true iff a security-question / answer pair has been
+   * configured. Drives whether the Forgot-Password modal can offer the
+   * question path on the unlock screen, and whether the App Lock settings
+   * panel shows "Edit / Remove" vs "Set up" buttons. The question text
+   * itself is NOT in this object — fetch it on demand. */
+  security_question_set: boolean;
 };
+
+/** Verdict returned by `applock_verify_security_answer` and
+ * `applock_recovery_unlock_via_question`. The 3-strikes gate is enforced
+ * server-side; once `too_many_attempts` is returned, every subsequent call
+ * returns the same verdict until the question is cleared or Reset
+ * Application is run. */
+export type SecurityQuestionVerdict =
+  | { kind: "verified" }
+  | { kind: "wrong"; attempts: number; max: number }
+  | { kind: "too_many_attempts" };
 
 // --- AWS auth (Contract 03) ----------------------------------------------
 
@@ -862,6 +878,50 @@ export const ipc = {
 
   applockVerifyPassword(password: string): Promise<boolean> {
     return invoke<boolean>("applock_verify_password", { password });
+  },
+
+  // --- App lock: security question (PR #101) -----------------------------
+
+  /** Read the configured security question, or null. Fetched on demand
+   * when the user opens the Forgot-Password modal or the App Lock
+   * settings subsection — not bundled into `applock_get_state` to avoid
+   * surfacing the prompt on the locked screen. */
+  applockGetSecurityQuestion(): Promise<string | null> {
+    return invoke<string | null>("applock_get_security_question");
+  },
+
+  /** Set or replace the security question + answer. Requires a master
+   * password to already be configured. The answer is normalized (trim +
+   * lowercase) on the backend before hashing. */
+  applockSetSecurityQuestion(question: string, answer: string): Promise<void> {
+    return invoke<void>("applock_set_security_question", { question, answer });
+  },
+
+  /** Remove the security question + answer. Idempotent. */
+  applockClearSecurityQuestion(): Promise<void> {
+    return invoke<void>("applock_clear_security_question");
+  },
+
+  /** Verify an answer against the stored hash. Server-side bumps the
+   * 3-strikes counter on wrong answers; correct answer resets it. */
+  applockVerifySecurityAnswer(answer: string): Promise<SecurityQuestionVerdict> {
+    return invoke<SecurityQuestionVerdict>("applock_verify_security_answer", {
+      answer,
+    });
+  },
+
+  /** Atomic recovery: re-verify the answer and, on success, install
+   * `newPassword` as the master password and unlock the session. The
+   * verdict shape mirrors `applockVerifySecurityAnswer` — only `verified`
+   * indicates that the password was changed and the session is unlocked. */
+  applockRecoveryUnlockViaQuestion(
+    answer: string,
+    newPassword: string,
+  ): Promise<SecurityQuestionVerdict> {
+    return invoke<SecurityQuestionVerdict>(
+      "applock_recovery_unlock_via_question",
+      { answer, newPassword },
+    );
   },
 
   // --- AWS auth --------------------------------------------------------
