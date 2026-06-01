@@ -735,6 +735,15 @@ jobs:
 
           base_url="https://github.com/Camdun-Solutions/CloudSaw/releases/download/${version}"
 
+          # latest.json intentionally has NO "darwin-x86_64" entry.
+          # CloudSaw ships an arm64-only macOS build
+          # (aarch64-apple-darwin); an arm64 binary cannot run on Intel
+          # (Rosetta translates x86->arm, not arm->x86). This key used
+          # to point Intel clients at the arm64 artifact — an
+          # unrunnable download. Omitting it makes the Tauri updater
+          # return a clean "no update available" for Intel Macs instead.
+          # If a universal/Intel build is ever added, re-add the entry
+          # pointing at that artifact.
           jq -n \
             --arg version "$version" \
             --arg pub_date "$pub_date" \
@@ -750,7 +759,6 @@ jobs:
               pub_date: $pub_date,
               platforms: {
                 "darwin-aarch64": { signature: $macos_sig, url: $macos_url },
-                "darwin-x86_64":  { signature: $macos_sig, url: $macos_url },
                 "linux-x86_64":   { signature: $linux_sig, url: $linux_url },
                 "windows-x86_64": { signature: $windows_sig, url: $windows_url }
               }
