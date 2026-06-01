@@ -755,7 +755,15 @@ function FindingRow({
   onSelect: () => void;
 }) {
   const t = useT();
-  const borderClass = severityBorder(finding.severity, finding.status);
+  // PR #88 — The severity-coded left border used to paint on every
+  // row. The user found that visually noisy and asked that it only
+  // appear on the currently-selected (drawer-open) row. Unselected
+  // rows still get a flat 4px left padding spacer so clicking
+  // between selections doesn't shift row content horizontally as
+  // the border appears and disappears.
+  const borderClass = selected
+    ? severityBorder(finding.severity, finding.status)
+    : "border-l-transparent";
   // PR #85 — When the drawer is open for this row, paint it with
   // the same surface the row uses on hover so the user can see at a
   // glance which finding the drawer is showing. The non-modal

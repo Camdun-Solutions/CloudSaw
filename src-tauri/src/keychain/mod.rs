@@ -67,6 +67,10 @@ pub const LLM_KEY_ACCOUNT_OPENAI: &str = "openai";
 // the static REGISTRY below and the dynamic ai_providers table rows
 // so every keychain entry is reachable from a single wipe.
 pub const LLM_KEY_ACCOUNT_GEMINI: &str = "gemini";
+// PR #88 — OpenRouter lives under the same llm_api_key service. The
+// legacy type-keyed slot mirrors the per-id model for the other
+// providers so the panic wipe path enumerates it through REGISTRY.
+pub const LLM_KEY_ACCOUNT_OPENROUTER: &str = "openrouter";
 
 /// All service/account pairs CloudSaw is permitted to write to the OS
 /// keychain. The panic wipe enumerates this list and removes every
@@ -77,6 +81,7 @@ const REGISTRY: &[(&str, &str)] = &[
     (LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_ANTHROPIC),
     (LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_OPENAI),
     (LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_GEMINI),
+    (LLM_KEY_SERVICE, LLM_KEY_ACCOUNT_OPENROUTER),
 ];
 
 /// Typed error returned by every `CredentialStore` method. The inner

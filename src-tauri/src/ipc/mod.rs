@@ -29,6 +29,7 @@ use crate::eventlog::{self, EventLogEntry, EventLogFilter};
 use crate::findings::{
     self, DeleteScanImpact, Finding, FindingDetail, FindingsFilter, ParseSummary,
 };
+use crate::general::{self, GeneralSettings};
 use crate::github::{
     self, BrowserSubmission, FindingTicket, GithubSettings, IssueCreated, IssuePreview,
     RepoSelection,
@@ -54,6 +55,22 @@ use crate::wipe::{self, PanicWipeResult};
 #[tauri::command]
 pub fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+// --- General settings (PR #88) ------------------------------------------
+//
+// Display name + contact email surfaced on the dashboard greeting +
+// Account Info card. Non-secret; lives in the existing settings
+// key/value table.
+
+#[tauri::command]
+pub fn general_get_settings() -> Result<GeneralSettings, AppError> {
+    general::get_settings().map_err(AppError::from)
+}
+
+#[tauri::command]
+pub fn general_set_settings(settings: GeneralSettings) -> Result<(), AppError> {
+    general::set_settings(settings).map_err(AppError::from)
 }
 
 // --- App lock (Contract 02) ---------------------------------------------

@@ -1036,6 +1036,8 @@ function BusinessContextStep({
             <option value="">{t("ai.provider.none")}</option>
             <option value="anthropic">{t("ai.provider.anthropic")}</option>
             <option value="openai">{t("ai.provider.openai")}</option>
+            <option value="gemini">{t("ai.provider.gemini")}</option>
+            <option value="openrouter">{t("ai.provider.openrouter")}</option>
           </select>
         </label>
 
@@ -1046,11 +1048,7 @@ function BusinessContextStep({
               type="password"
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
-              placeholder={
-                provider === "anthropic"
-                  ? t("ai.key.placeholder_anthropic")
-                  : t("ai.key.placeholder_openai")
-              }
+              placeholder={t(`ai.key.placeholder_${provider}`)}
               autoComplete="off"
               className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige font-mono"
               data-testid="onboarding-ai-key"

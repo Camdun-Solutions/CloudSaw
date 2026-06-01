@@ -555,6 +555,14 @@ export type PanicWipeResult = {
 
 export type RepoSelection = { owner: string; name: string };
 
+/** PR #88 — General settings (display name + contact email).
+ *  Mirrors `general::GeneralSettings` in Rust. Both fields are
+ *  optional from the user's POV — empty strings are "not set". */
+export type GeneralSettings = {
+  name: string;
+  contact_email: string;
+};
+
 export type TokenStatus = {
   configured: boolean;
   /** PR #85 — Last 4 characters of the stored PAT (or null when no
@@ -623,7 +631,7 @@ export type FindingTicket = {
 // literal union (mirrored on the Rust side as a `Provider` enum)
 // so `<AiProvider>` and `Provider` round-trip safely across the
 // IPC boundary.
-export type AiProvider = "anthropic" | "openai" | "gemini";
+export type AiProvider = "anthropic" | "openai" | "gemini" | "openrouter";
 
 export type EnvironmentType =
   | "production"
@@ -1272,6 +1280,19 @@ export const ipc = {
   },
 
   // --- GitHub integration (Contract 12) -------------------------------
+
+  /** PR #88 — Read the display name + contact email + the related
+   *  surface info the dashboard's Account Info card renders. */
+  generalGetSettings(): Promise<GeneralSettings> {
+    return invoke<GeneralSettings>("general_get_settings");
+  },
+
+  /** PR #88 — Save the display name + contact email. Both are
+   *  trimmed + length-capped on the Rust side; pass the user-typed
+   *  values through directly. */
+  generalSetSettings(settings: GeneralSettings): Promise<void> {
+    return invoke<void>("general_set_settings", { settings });
+  },
 
   /** Read current PAT status, findings-ticket repo, error-report repo,
    * and security contact in one call. */

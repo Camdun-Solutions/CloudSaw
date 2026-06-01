@@ -19,6 +19,14 @@ pub enum Provider {
     Anthropic,
     Openai,
     Gemini,
+    /// PR #88 — OpenRouter routes requests to ~100 different models
+    /// behind a single OpenAI-compatible API
+    /// (`https://openrouter.ai/api/v1/chat/completions`). The key is
+    /// in OpenAI's `Authorization: Bearer …` shape; the body uses
+    /// OpenAI's `chat/completions` schema verbatim. The model id
+    /// follows OpenRouter's vendor-slug convention
+    /// (`anthropic/claude-3-haiku`, `openai/gpt-4o-mini`, …).
+    OpenRouter,
 }
 
 impl Provider {
@@ -27,6 +35,7 @@ impl Provider {
             Provider::Anthropic => "anthropic",
             Provider::Openai => "openai",
             Provider::Gemini => "gemini",
+            Provider::OpenRouter => "openrouter",
         }
     }
 
@@ -35,6 +44,7 @@ impl Provider {
             "anthropic" => Some(Provider::Anthropic),
             "openai" => Some(Provider::Openai),
             "gemini" => Some(Provider::Gemini),
+            "openrouter" => Some(Provider::OpenRouter),
             _ => None,
         }
     }
