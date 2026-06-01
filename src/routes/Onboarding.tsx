@@ -31,6 +31,7 @@ import {
   type BusinessContext,
   type Environment,
   type EnvironmentType,
+  type GeneralSettings,
   type OnboardingState,
   type OnboardingStep,
   type ProfileInfo,
@@ -373,6 +374,15 @@ function LanguageStep({
   const formatError = useIpcError();
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // PR #102 — name + contact email collected here so the dashboard can
+  // greet the user by name ("Welcome back, {name}!") right after the
+  // wizard finishes. Both are optional — empty strings round-trip as
+  // "not set" and the user can fill them in later from Settings →
+  // General. We hydrate from `general_get_settings` on mount so a
+  // resumed wizard shows whatever was previously saved.
+  const [name, setName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [profileLoaded, setProfileLoaded] = useState(false);
 
   // Apply the persisted language as soon as the step mounts so the
   // wizard reflects the user's prior pick if they're resuming.
@@ -382,6 +392,29 @@ function LanguageStep({
     }
   }, [state.language, setLocale]);
 
+  // Hydrate the General-settings row (created with empty defaults by
+  // migration 0016). Fails-soft on error so the language pick still
+  // works even if General settings storage is temporarily unavailable.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const g = await ipc.generalGetSettings();
+        if (cancelled) return;
+        setName(g.name);
+        setContactEmail(g.contact_email);
+      } catch {
+        // Swallow — profile is optional. The error surface here would
+        // be confusing in the middle of language selection.
+      } finally {
+        if (!cancelled) setProfileLoaded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function pick(next: Locale) {
     setLocale(next);
     setSaving(true);
@@ -390,6 +423,32 @@ function LanguageStep({
       await ipc.onboardingSetLanguage(next);
     } catch (e) {
       setErr(formatError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // The Continue button persists the (optional) profile fields before
+  // advancing. If they're untouched, we still write empty strings —
+  // they're already empty from the migration default, so this is a
+  // no-op write. If profile save fails we DON'T block the wizard: the
+  // error surfaces but the user can still continue. That matches the
+  // "this is optional" framing on the field labels.
+  async function persistAndContinue() {
+    setSaving(true);
+    setErr(null);
+    try {
+      const payload: GeneralSettings = {
+        name: name.trim(),
+        contact_email: contactEmail.trim(),
+      };
+      try {
+        await ipc.generalSetSettings(payload);
+      } catch (e) {
+        setErr(formatError(e));
+        return; // Surface the validation error; do NOT advance.
+      }
+      onContinue();
     } finally {
       setSaving(false);
     }
@@ -413,8 +472,58 @@ function LanguageStep({
         onChange={(v) => void pick(v)}
         data-testid="onboarding-language-select"
       />
+
+      {/* PR #102 — name + email collection. Sits inside the same card
+          as the language picker so the user doesn't have to navigate
+          another step for two optional fields. Visually divided by a
+          top border so it doesn't read as part of the language label. */}
+      <div className="mt-6 border-t border-saw-grey-200 dark:border-saw-grey-700 pt-5">
+        <h3 className="text-h4 font-semibold text-saw-grey-900 dark:text-saw-beige">
+          {t("onboarding.step.language.profile.heading")}
+        </h3>
+        <p className="mt-1 text-small text-saw-grey-600 dark:text-saw-grey-400">
+          {t("onboarding.step.language.profile.body")}
+        </p>
+        <div className="mt-4 flex flex-col gap-4">
+          <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+            <span>{t("settings.general.name.label")}</span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={120}
+              autoComplete="name"
+              placeholder={t("settings.general.name.placeholder")}
+              disabled={!profileLoaded}
+              className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige disabled:opacity-60"
+              data-testid="onboarding-profile-name"
+            />
+            <span className="text-small text-saw-grey-500 dark:text-saw-grey-400">
+              {t("settings.general.name.hint")}
+            </span>
+          </label>
+          <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+            <span>{t("settings.general.contact_email.label")}</span>
+            <input
+              type="email"
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              maxLength={254}
+              autoComplete="email"
+              placeholder={t("settings.general.contact_email.placeholder")}
+              disabled={!profileLoaded}
+              className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige disabled:opacity-60"
+              data-testid="onboarding-profile-contact-email"
+            />
+            <span className="text-small text-saw-grey-500 dark:text-saw-grey-400">
+              {t("settings.general.contact_email.hint")}
+            </span>
+          </label>
+        </div>
+      </div>
+
       {err ? (
-        <p role="alert" className="mt-2 text-small text-saw-red">
+        <p role="alert" className="mt-3 text-small text-saw-red">
           {err}
         </p>
       ) : null}
@@ -428,7 +537,7 @@ function LanguageStep({
         </Button>
         <Button
           variant="primary"
-          onClick={onContinue}
+          onClick={() => void persistAndContinue()}
           disabled={saving}
           data-testid="onboarding-language-continue"
         >
