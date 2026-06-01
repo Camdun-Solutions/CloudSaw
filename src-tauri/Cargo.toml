@@ -1,6 +1,6 @@
 [package]
 name = "cloudsaw"
-version = "2026.6.6"
+version = "2026.6.7"
 description = "CloudSaw — local-first AWS security scanner"
 authors = ["CloudSaw Contributors"]
 license = "Apache-2.0"

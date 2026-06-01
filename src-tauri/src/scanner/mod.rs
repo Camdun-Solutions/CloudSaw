@@ -445,12 +445,12 @@ fn execute_scan_inner(
     // gets a chance to be flushed before the cancel is recorded).
     storage::update_status(scan_id, ScanStatus::Parsing)?;
 
-    // Always persist stderr to a sidecar log inside the scan dir, on
-    // every outcome (success / partial / failure / canceled). Best-
-    // effort: ignores write errors so a permission-issue on the log
-    // path doesn't overwrite the scan's actual result. Gives the user
-    // and us a debuggable trail when scans misbehave.
-    runner::write_stderr_sidecar(&output_dir, &outcome.stderr);
+    // Always persist a diagnostic trail (stdout + stderr + an exit
+    // summary) inside the scan dir, on every outcome. Best-effort:
+    // ignores write errors so a permission issue on the log path doesn't
+    // overwrite the scan's actual result. The summary is ALWAYS written
+    // so a failed scan never leaves an empty, undebuggable folder.
+    runner::persist_scan_diagnostics(&output_dir, &outcome);
 
     if outcome.canceled || handle.is_canceled() {
         storage::record_canceled(scan_id)?;
