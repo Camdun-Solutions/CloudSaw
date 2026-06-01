@@ -62,7 +62,7 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 # execution; `hex` is used only for stable string representations of those
 # hashes. Both are pure-Rust, no_std-friendly crates that are already in our
 # transitive graph — pulling them in directly removes the version drift risk.
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 
 # AWS authentication (Contract 03). The SDK provider chain is used unmodified;
