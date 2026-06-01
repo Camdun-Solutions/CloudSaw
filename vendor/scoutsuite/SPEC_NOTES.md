@@ -51,6 +51,24 @@ known to have these freezing hazards:
 
 ## Iteration entries
 
+## 2026-06-01 — TOC verify step false-positives on Windows (path separator)
+
+**Symptom**: The release pipeline's `verify bundled scoutsuite data files` step failed ONLY on the windows-latest runner (macOS + Linux green) with all six required entries reported missing at once:
+
+```
+Error: scoutsuite bundle is missing required data files on windows:
+Error:   - ScoutSuite/data/icmp_message_types.json
+Error:   - ScoutSuite/data/protocols.json
+Error:   - ScoutSuite/data/aws/ip-ranges/aws.json
+Error:   - ScoutSuite/providers/aws/metadata.json
+Error:   - ScoutSuite/providers/aws/rules
+Error:   - ScoutSuite/output/data
+```
+
+**Change**: In `.github/workflows/release.yml`, fold backslashes to forward slashes in the captured TOC (`TOC_NORM="${TOC//\\//}"`) and grep `$TOC_NORM` instead of `$TOC`. No spec change — the bundle was correct.
+
+**Why**: Not a bundling regression — a verification bug. PyInstaller normalizes TOC destination names to the **host** path separator, so `archive_viewer --brief` on Windows prints `ScoutSuite\data\...` (backslashes) even though `cloudsaw.spec` declares every `datas` dest with forward slashes (which `binary.rs` / `core/fs.py` consume at runtime). The `grep -qF` REQUIRED patterns are forward-slash, so every one missed on Windows — a uniform false-positive across unrelated subtrees (`data/`, `providers/aws/`, `output/`), which is the tell that it's separator mismatch, not missing files. macOS/Linux passed because their native separator already is `/`. The actual frozen `scoutsuite.exe` ships the data tree fine (confirmed historically by the 2026-05-27 entry's local Windows `archive_viewer` check). The smoke-test step that runs after this one is separator-agnostic and was never the blocker.
+
 ## 2026-05-26 — drop nonexistent `output/template` from datas
 
 **Symptom**: `Unable to find '/scoutsuite/ScoutSuite/output/template' when adding binary and data files.`

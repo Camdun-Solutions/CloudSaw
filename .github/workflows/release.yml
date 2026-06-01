@@ -195,6 +195,19 @@ jobs:
           # a broken pipe.
           echo "$TOC" | awk 'NR<=30'
           echo "----- /TOC -----"
+          # PyInstaller normalizes TOC destination names to the HOST
+          # separator. On the windows-latest runner the archive lists
+          # `ScoutSuite\data\icmp_message_types.json` (backslashes), even
+          # though `cloudsaw.spec` declares every `datas` dest with forward
+          # slashes (binary.rs / core/fs.py consume them that way at
+          # runtime). The forward-slash REQUIRED patterns below therefore
+          # never matched on Windows and ALL six entries were reported
+          # missing — a uniform false-positive across unrelated subtrees,
+          # not a real bundling regression (the files ARE in the bundle).
+          # macOS/Linux passed only because their native separator already
+          # is `/`. Fold backslashes to forward slashes so the grep is
+          # separator-agnostic on every runner.
+          TOC_NORM="${TOC//\\//}"
           # Data files only — Python modules live in the PYZ which
           # this view doesn't expose.
           REQUIRED=(
@@ -220,7 +233,7 @@ jobs:
             #
             # Bash here-string passes the data through a temp file (no
             # pipe → no SIGPIPE), so grep's early exit is harmless.
-            if ! grep -qF -- "$f" <<<"$TOC"; then
+            if ! grep -qF -- "$f" <<<"$TOC_NORM"; then
               MISSING+=("$f")
             fi
           done
