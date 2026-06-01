@@ -21,7 +21,7 @@ use crate::accounts::{
     self, Account, AccountsDisplaySettings, AddAccountInput, RemovalImpact, UpdateAccountInput,
 };
 use crate::ai::{self, AiRequestPreview, AiSettings, AiSuggestion, BusinessContext, Provider};
-use crate::applock::{self, LockSettings, LockState, SessionState};
+use crate::applock::{self, LockSettings, LockState, SecurityQuestionVerdict, SessionState};
 use crate::auth::{self, CallerIdentity, ProfileInfo, ProfileTestResult};
 use crate::deletion::{self, HardDeleteOptions, HardDeleteSummary};
 use crate::errors::AppError;
@@ -156,6 +156,53 @@ pub fn applock_set_settings(settings: LockSettings) -> Result<(), AppError> {
 #[tauri::command]
 pub fn applock_verify_password(password: String) -> Result<bool, AppError> {
     applock::verify_password(Zeroizing::new(password))
+}
+
+/// Read the configured security question text, or `None` if none set. The
+/// frontend fetches this on demand (Forgot-Password modal opens) rather
+/// than via `applock_get_state` to avoid surfacing the prompt on the locked
+/// screen before the user has clicked Forgot password.
+#[tauri::command]
+pub fn applock_get_security_question() -> Result<Option<String>, AppError> {
+    applock::get_security_question()
+}
+
+/// Set or replace the security question + answer. Requires that a master
+/// password has already been configured.
+#[tauri::command]
+pub fn applock_set_security_question(question: String, answer: String) -> Result<(), AppError> {
+    applock::set_security_question(question, Zeroizing::new(answer))
+}
+
+/// Remove the security question + answer. Idempotent.
+#[tauri::command]
+pub fn applock_clear_security_question() -> Result<(), AppError> {
+    applock::clear_security_question()
+}
+
+/// Verify a security-question answer. Server-side enforces the 3-strikes
+/// gate — once the ceiling is reached this returns `TooManyAttempts` even
+/// for correct answers, until the question is cleared or Reset Application
+/// is run.
+#[tauri::command]
+pub fn applock_verify_security_answer(answer: String) -> Result<SecurityQuestionVerdict, AppError> {
+    applock::verify_security_answer(Zeroizing::new(answer))
+}
+
+/// Atomic recovery via security question: re-verify the answer and, on
+/// success, install `new_password` as the master password and unlock the
+/// session.
+#[tauri::command]
+pub fn applock_recovery_unlock_via_question(
+    session: State<'_, Arc<SessionState>>,
+    answer: String,
+    new_password: String,
+) -> Result<SecurityQuestionVerdict, AppError> {
+    applock::recovery_unlock_via_question(
+        session.inner(),
+        Zeroizing::new(answer),
+        Zeroizing::new(new_password),
+    )
 }
 
 // --- AWS auth (Contract 03) ---------------------------------------------
