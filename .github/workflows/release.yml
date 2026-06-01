@@ -207,7 +207,20 @@ jobs:
           )
           MISSING=()
           for f in "${REQUIRED[@]}"; do
-            if ! echo "$TOC" | grep -qF "$f"; then
+            # IMPORTANT — do NOT pipe into `grep -qF`. `grep -q` exits
+            # as soon as it finds a match and closes its end of the
+            # pipe; `echo` (still writing thousands of TOC lines) gets
+            # SIGPIPE → exit 141; `set -o pipefail` adopts that 141 as
+            # the pipeline's exit code; the surrounding `!` flips it
+            # into a "true" branch — so a FOUND file gets added to
+            # MISSING. That is exactly the false-positive cascade that
+            # failed tag 2026.6.0 ("missing data files" reported for
+            # files that were in fact present in the TOC). Reproduces
+            # locally on a 50k-line synthetic TOC.
+            #
+            # Bash here-string passes the data through a temp file (no
+            # pipe → no SIGPIPE), so grep's early exit is harmless.
+            if ! grep -qF -- "$f" <<<"$TOC"; then
               MISSING+=("$f")
             fi
           done
@@ -255,9 +268,13 @@ jobs:
           echo "----- scoutsuite --help (first 40 lines) -----"
           echo "$OUTPUT" | awk 'NR<=40'
           echo "----- /scoutsuite --help -----"
-          if echo "$OUTPUT" | grep -qE "ModuleNotFoundError|ImportError"; then
+          # Same SIGPIPE-inversion bug as the verification loop above:
+          # `grep -q` exits on first match, echo dies with SIGPIPE,
+          # pipefail adopts 141, and the `if` / `! if` reads the
+          # wrong sense of the result. Here-string avoids the pipe.
+          if grep -qE "ModuleNotFoundError|ImportError" <<<"$OUTPUT"; then
             echo "::error::scoutsuite bundle raised ModuleNotFoundError on ${{ matrix.platform.name }}:"
-            echo "$OUTPUT" | grep -E "ModuleNotFoundError|ImportError" | awk 'NR<=10' | while read -r line; do
+            grep -E "ModuleNotFoundError|ImportError" <<<"$OUTPUT" | awk 'NR<=10' | while read -r line; do
               echo "::error::  $line"
             done
             echo "::error::A Python module declared in cloudsaw.spec did not make it into the bundle."
@@ -269,7 +286,7 @@ jobs:
           # stdout/stderr from argparse. We don't insist on exit-0
           # because some argparse setups exit non-zero on --help
           # depending on subparser registration.
-          if ! echo "$OUTPUT" | grep -qE "usage:|--help|positional arguments"; then
+          if ! grep -qE "usage:|--help|positional arguments" <<<"$OUTPUT"; then
             echo "::error::scoutsuite --help produced no recognizable argparse output on ${{ matrix.platform.name }}."
             echo "::error::See the smoke-test output above for the actual bytes the bundle emitted."
             exit 1
