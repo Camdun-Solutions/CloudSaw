@@ -188,7 +188,12 @@ jobs:
           echo "Listing PyInstaller TOC for $BIN"
           TOC=$(python -m PyInstaller.utils.cliutils.archive_viewer --brief "$BIN" 2>&1 || true)
           echo "----- TOC (first 30 lines) -----"
-          echo "$TOC" | head -n 30
+          # `head -n 30` closes its end of the pipe after 30 lines, the
+          # producer gets SIGPIPE, and `set -o pipefail` turns that into
+          # a script-aborting exit 141. awk drains the full stream while
+          # only printing the first 30 lines, so the producer never sees
+          # a broken pipe.
+          echo "$TOC" | awk 'NR<=30'
           echo "----- /TOC -----"
           # Data files only — Python modules live in the PYZ which
           # this view doesn't expose.
@@ -244,12 +249,15 @@ jobs:
           echo "Running smoke test: $BIN --help"
           OUTPUT=$("$BIN" --help 2>&1 || true)
           # Print enough context for a human reader to triage.
+          # Same SIGPIPE-vs-pipefail issue as the TOC step above — `head`
+          # closes its end of the pipe early; `awk` drains the stream so
+          # the producer never gets SIGPIPE.
           echo "----- scoutsuite --help (first 40 lines) -----"
-          echo "$OUTPUT" | head -n 40
+          echo "$OUTPUT" | awk 'NR<=40'
           echo "----- /scoutsuite --help -----"
           if echo "$OUTPUT" | grep -qE "ModuleNotFoundError|ImportError"; then
             echo "::error::scoutsuite bundle raised ModuleNotFoundError on ${{ matrix.platform.name }}:"
-            echo "$OUTPUT" | grep -E "ModuleNotFoundError|ImportError" | head -n 10 | while read -r line; do
+            echo "$OUTPUT" | grep -E "ModuleNotFoundError|ImportError" | awk 'NR<=10' | while read -r line; do
               echo "::error::  $line"
             done
             echo "::error::A Python module declared in cloudsaw.spec did not make it into the bundle."
