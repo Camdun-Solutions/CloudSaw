@@ -636,6 +636,43 @@ jobs:
             > SHA256SUMS.txt
           ls -lah
 
+      # Stable, version-less download aliases. GitHub's permanent
+      # "latest" redirect —
+      #   https://github.com/<owner>/<repo>/releases/latest/download/<name>
+      # — only works for a CONSTANT filename, but every installer Tauri
+      # emits embeds the version (CloudSaw_2026.6.4_x64-setup.exe). So we
+      # copy each platform's installer to a fixed alias here; the website
+      # links to the alias and never needs updating per release. The
+      # copies ride along in the `files: release/*` upload below.
+      #
+      # Patterns (not exact names) so a version bump never breaks this;
+      # we fail loud if a pattern matches zero or more-than-one file so a
+      # renamed/missing artifact surfaces here instead of as a dead
+      # download button on the site.
+      - name: create stable-named download aliases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          shopt -s nullglob
+          # alias-name  =>  glob that matches the versioned installer
+          declare -A MAP=(
+            ["CloudSaw-x64-setup.exe"]="CloudSaw_*_x64-setup.exe"
+            ["CloudSaw-aarch64.dmg"]="CloudSaw_*_aarch64.dmg"
+            ["CloudSaw-x86_64.AppImage"]="CloudSaw_*_amd64.AppImage"
+            ["CloudSaw-amd64.deb"]="CloudSaw_*_amd64.deb"
+          )
+          for alias in "${!MAP[@]}"; do
+            matches=( ${MAP[$alias]} )
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::alias '$alias' expected exactly one match for '${MAP[$alias]}', got ${#matches[@]}: ${matches[*]:-<none>}"
+              exit 1
+            fi
+            cp "${matches[0]}" "$alias"
+            echo "alias: $alias -> ${matches[0]}"
+          done
+          ls -lah
+
       # Build the Tauri updater manifest from the per-platform .sig
       # files. Without latest.json, an installed CloudSaw never learns
       # a new version exists (the updater plugin fetches THIS file from
