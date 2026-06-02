@@ -23,7 +23,13 @@ function isIpcError(x: unknown): x is IpcError {
 }
 
 const KNOWN_CODES: Record<string, string> = {
-  invalid_input: "applock.error.invalid_input",
+  // `invalid_input` is a GENERIC code emitted by many modules
+  // (findings, github, ai, accounts, scanner…), so it must NOT map to
+  // the app-lock-specific "Password is not valid." message — that
+  // misled users on e.g. a finding that couldn't load. Generic copy
+  // here; the app-lock setup surface relies on its own client-side
+  // password validation for specifics.
+  invalid_input: "common.error_generic",
   password_rejected: "applock.error.unlock_failed",
   hash_error: "applock.error.generic",
   locked: "applock.error.generic",

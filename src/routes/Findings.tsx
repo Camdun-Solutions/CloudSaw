@@ -47,6 +47,7 @@ import { useScanModal } from "@/contexts/ScanModalContext";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import {
+  findingTitle,
   ipc,
   maskAccountId,
   SEVERITY_ORDER,
@@ -696,9 +697,6 @@ function ServiceGroup({
           {t("findings.group.count").replace("{count}", String(items.length))}
         </Badge>
         <SeverityBadge severity={worst} />
-        <span className="ml-auto text-xs text-saw-grey-500 dark:text-saw-grey-400">
-          {t("findings.group.toggle_hint")}
-        </span>
       </summary>
 
       {/* Severity tab strip. Each tab is labeled with its severity
@@ -810,7 +808,7 @@ function FindingRow({
         <SeverityBadge severity={finding.severity} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-small font-medium text-saw-grey-900 dark:text-saw-beige truncate">
-            {finding.dashboard_name ?? finding.rule_key}
+            {findingTitle(finding)}
           </span>
           <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
             {finding.flagged_items}/{finding.checked_items}{" "}
@@ -846,7 +844,7 @@ function FindingDrawer({
     <Drawer
       open={!!findingId}
       onClose={onClose}
-      title={selected?.dashboard_name ?? selected?.rule_key ?? t("findings.drawer.empty_title")}
+      title={selected ? findingTitle(selected) : t("findings.drawer.empty_title")}
       subtitle={selected?.service}
       size="lg"
       data-testid="findings-drawer"

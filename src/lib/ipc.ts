@@ -316,6 +316,23 @@ export type Finding = {
   resolved_in_scan_id: string | null;
 };
 
+/** Human-facing title for a finding. Prefers the per-finding
+ *  `description` (e.g. "Security Group Opens SSH Port to All"), which
+ *  is specific and self-explanatory, over `dashboard_name` — many
+ *  distinct rules share a vague grouping name like "Rules" /
+ *  "Rulesets". Falls back to `dashboard_name` then `rule_key`. */
+export function findingTitle(f: {
+  description?: string | null;
+  dashboard_name?: string | null;
+  rule_key: string;
+}): string {
+  const desc = f.description?.trim();
+  if (desc) return desc;
+  const dash = f.dashboard_name?.trim();
+  if (dash) return dash;
+  return f.rule_key;
+}
+
 export type FindingResource = {
   finding_id: string;
   aws_account_id: string;

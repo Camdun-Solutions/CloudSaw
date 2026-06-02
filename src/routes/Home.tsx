@@ -41,6 +41,7 @@ import { useToast } from "@/contexts/ToastContext";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import {
+  findingTitle,
   ipc,
   maskAccountId,
   SEVERITY_ORDER,
@@ -1078,7 +1079,7 @@ function TopFindingsCard({
                 <SeverityBadge severity={f.severity} />
                 <div className="flex min-w-0 flex-col">
                   <span className="text-small font-medium text-saw-grey-900 dark:text-saw-beige truncate">
-                    {f.dashboard_name ?? f.rule_key}
+                    {findingTitle(f)}
                   </span>
                   <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
                     {f.service}
