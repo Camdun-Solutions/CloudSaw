@@ -16,7 +16,7 @@
 //        "GitHub not configured. Enable this feature in settings."
 //      Matches item 2 of the 2026-05-29 user batch verbatim.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button, FindingStatus, SubmissionPreviewModal } from "@/components";
 import { useT } from "@/hooks/useT";
@@ -36,9 +36,19 @@ type Props = {
    * parent can refresh any state that depends on the ticket (e.g. the
    * legacy in-panel ticket row, if still rendered). */
   onCreated?: () => void;
+  /** Fired whenever this finding's linked-issue state becomes known or
+   * changes — on open (initial load + live GitHub sync), on a
+   * user-driven Open/Closed flip, and on issue creation. Lets the
+   * Findings list update the row's status pill immediately instead of
+   * waiting for a full findings reload. `null` means "no linked issue". */
+  onTicketStateChange?: (state: IssueState | null) => void;
 };
 
-export default function FindingGitHubAction({ findingId, onCreated }: Props) {
+export default function FindingGitHubAction({
+  findingId,
+  onCreated,
+  onTicketStateChange,
+}: Props) {
   const t = useT();
   const formatError = useIpcError();
   const [github, setGithub] = useState<GithubSettings | null>(null);
@@ -48,6 +58,15 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
 
+  // Keep the latest upward-notify callback in a ref so `reload` can call
+  // it without taking it as a dependency (the parent may pass a fresh
+  // closure each render; we don't want that to re-fire the fetch).
+  const onStateRef = useRef(onTicketStateChange);
+  onStateRef.current = onTicketStateChange;
+  const notifyState = useCallback((s: IssueState | null) => {
+    onStateRef.current?.(s);
+  }, []);
+
   const reload = useCallback(async () => {
     try {
       const [gh, t2] = await Promise.all([
@@ -56,6 +75,7 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
       ]);
       setGithub(gh);
       setTicket(t2);
+      notifyState(t2 ? t2.state : null);
       // Pull the issue's live open/closed state from GitHub on open so
       // the status dot reflects external changes (best-effort — don't
       // block the drawer or surface transient network errors here).
@@ -63,7 +83,10 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
         ipc
           .githubSyncFindingTicket(findingId)
           .then((synced) => {
-            if (synced) setTicket(synced);
+            if (synced) {
+              setTicket(synced);
+              notifyState(synced.state);
+            }
           })
           .catch(() => {});
       }
@@ -75,7 +98,7 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
     } finally {
       setLoaded(true);
     }
-  }, [findingId]);
+  }, [findingId, notifyState]);
 
   useEffect(() => {
     void reload();
@@ -114,6 +137,7 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
     try {
       const updated = await ipc.githubSetFindingTicketState(findingId, next);
       setTicket(updated);
+      notifyState(updated.state);
     } catch (err) {
       setSubmitError(formatError(err));
     } finally {
@@ -189,7 +213,7 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
         <span
           id="finding-drawer-gh-unconfigured-hint"
           role="tooltip"
-          className="pointer-events-none absolute right-0 top-full z-50 mt-1 max-w-xs whitespace-normal rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-1 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+          className="pointer-events-none absolute right-0 top-full z-[1000] mt-1 max-w-xs whitespace-normal rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-1 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
         >
           {t("findingticket.drawer.unconfigured_hint")}
         </span>

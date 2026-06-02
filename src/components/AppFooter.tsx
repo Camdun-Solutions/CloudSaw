@@ -83,7 +83,7 @@ export default function AppFooter() {
                 keeps it from intercepting the click. */}
             <span
               role="tooltip"
-              className="pointer-events-none absolute bottom-full left-0 z-50 mb-1 whitespace-nowrap rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-0.5 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+              className="pointer-events-none absolute bottom-full left-0 z-[1000] mb-1 whitespace-nowrap rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-0.5 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
               data-testid="report-bug-flag-label"
             >
               {t("report_bug.flag_label")}
