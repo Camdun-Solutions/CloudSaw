@@ -139,6 +139,10 @@ pub struct FindingTicket {
     pub issue_number: u32,
     pub issue_url: String,
     pub created_at: DateTime<Utc>,
+    /// Cached open/closed state of the linked GitHub issue: "open" or
+    /// "closed". Refreshed from GitHub on finding-open (pull-sync) and
+    /// set immediately on an in-app status change (push).
+    pub state: String,
 }
 
 /// What a successful direct submission returns to the UI.

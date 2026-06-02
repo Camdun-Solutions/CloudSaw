@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { Button, SubmissionPreviewModal } from "@/components";
+import { Button, FindingStatus, SubmissionPreviewModal } from "@/components";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import type {
@@ -26,6 +26,7 @@ import type {
   GithubSettings,
   IssueCreated,
   IssuePreview,
+  IssueState,
 } from "@/lib/ipc";
 import { ipc } from "@/lib/ipc";
 
@@ -45,6 +46,7 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
   const [preview, setPreview] = useState<IssuePreview | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -54,6 +56,17 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
       ]);
       setGithub(gh);
       setTicket(t2);
+      // Pull the issue's live open/closed state from GitHub on open so
+      // the status dot reflects external changes (best-effort — don't
+      // block the drawer or surface transient network errors here).
+      if (t2) {
+        ipc
+          .githubSyncFindingTicket(findingId)
+          .then((synced) => {
+            if (synced) setTicket(synced);
+          })
+          .catch(() => {});
+      }
     } catch {
       // GH config errors are non-fatal here — they collapse the button
       // into the "not configured" state which is also what we'd show
@@ -94,13 +107,42 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
     return created;
   }
 
+  async function onStatusChange(next: IssueState) {
+    if (!ticket || next === ticket.state) return;
+    setStatusBusy(true);
+    setSubmitError(null);
+    try {
+      const updated = await ipc.githubSetFindingTicketState(findingId, next);
+      setTicket(updated);
+    } catch (err) {
+      setSubmitError(formatError(err));
+    } finally {
+      setStatusBusy(false);
+    }
+  }
+
   if (!loaded) return null;
 
-  // Ticket exists → render a small "View issue #N" link, not a button.
+  // The status indicator/control is shown in EVERY state: grey "Open"
+  // (with a tooltip to configure GitHub / create the issue) when there's
+  // no linked issue, and the interactive Open/Closed dropdown once one
+  // exists.
+  const statusEl = (
+    <FindingStatus
+      state={ticket ? ticket.state : null}
+      configured={configured}
+      onChange={ticket ? (next) => void onStatusChange(next) : undefined}
+      busy={statusBusy}
+    />
+  );
+
+  // Ticket exists → status dropdown + a "View issue #N" link.
   if (ticket) {
     return (
-      <a
-        href={ticket.issue_url}
+      <div className="flex items-center gap-2">
+        {statusEl}
+        <a
+          href={ticket.issue_url}
         target="_blank"
         rel="noopener noreferrer"
         data-testid="finding-drawer-ticket-link"
@@ -118,17 +160,21 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
             String(ticket.issue_number),
           )}
         </span>
-      </a>
+        </a>
+      </div>
     );
   }
 
-  // Either token or repo missing → disabled button with hover chip.
+  // No ticket yet, GitHub not configured → grey status + disabled button
+  // with hover chip.
   if (!configured) {
     return (
-      <div
-        className="group relative"
-        data-testid="finding-drawer-gh-unconfigured"
-      >
+      <div className="flex items-center gap-2">
+        {statusEl}
+        <div
+          className="group relative"
+          data-testid="finding-drawer-gh-unconfigured"
+        >
         <Button
           variant="secondary"
           size="sm"
@@ -147,13 +193,16 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
         >
           {t("findingticket.drawer.unconfigured_hint")}
         </span>
+        </div>
       </div>
     );
   }
 
-  // Configured + no ticket → enabled create button.
+  // Configured + no ticket → grey status (tooltip: create the issue) +
+  // an enabled create button.
   return (
-    <>
+    <div className="flex items-center gap-2">
+      {statusEl}
       <Button
         variant="primary"
         size="sm"
@@ -178,6 +227,6 @@ export default function FindingGitHubAction({ findingId, onCreated }: Props) {
         onBrowserFallback={(p) => ipc.githubBrowserFallbackForFinding(p)}
         tokenConfigured={github?.token.configured ?? false}
       />
-    </>
+    </div>
   );
 }

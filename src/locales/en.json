@@ -862,6 +862,11 @@
   "submitpreview.success.close": "Close",
 
   "findingticket.cta": "Create GitHub Issue",
+  "findingstatus.open": "Open",
+  "findingstatus.closed": "Closed",
+  "findingstatus.aria_label": "Finding GitHub issue status",
+  "findingstatus.tooltip_configure": "Configure GitHub in Settings to track this finding's status.",
+  "findingstatus.tooltip_create_issue": "Create a GitHub issue for this finding to track its status.",
   "findingticket.linked": "Tracked in {repo}#{n}",
   "findingticket.linked_view": "View on GitHub",
   "findingticket.drawer.view_link": "View issue #{n}",
