@@ -55,21 +55,19 @@ export function FindingStatus({ state, configured, onChange, busy }: Props) {
         : undefined;
     return (
       <span
-        className="group relative inline-flex items-center gap-1.5"
+        className="group relative inline-flex items-center gap-1.5 rounded-full bg-saw-grey-100 dark:bg-saw-grey-800 px-2.5 py-0.5 text-small font-medium text-saw-grey-700 dark:text-saw-grey-300"
         data-testid="finding-status"
         data-state={state ?? "none"}
       >
         <span
           aria-hidden="true"
-          className={`h-2 w-2 shrink-0 rounded-full ${dotClass(state)}`}
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(state)}`}
         />
-        <span className="text-xs font-medium text-saw-grey-700 dark:text-saw-grey-300">
-          {label}
-        </span>
+        <span>{label}</span>
         {tooltip ? (
           <span
             role="tooltip"
-            className="pointer-events-none absolute right-0 top-full z-50 mt-1 w-56 whitespace-normal rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-1 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+            className="pointer-events-none absolute right-0 top-full z-[1000] mt-1 w-56 whitespace-normal rounded bg-saw-grey-800 dark:bg-saw-grey-700 px-2 py-1 text-xs text-saw-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
           >
             {tooltip}
           </span>

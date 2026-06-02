@@ -398,6 +398,7 @@ export default function App() {
           setRoute={setRoute}
           settingsTarget={settingsTarget}
           findingsTarget={findingsTarget}
+          onFindingsTargetConsumed={() => setFindingsTarget(null)}
           onOpenFinding={goToFinding}
           onOpenReport={openReport}
         />
@@ -422,6 +423,7 @@ function AppShell({
   onOpenReport,
   settingsTarget,
   findingsTarget,
+  onFindingsTargetConsumed,
   onOpenFinding,
 }: {
   route: Route;
@@ -441,6 +443,9 @@ function AppShell({
     service: string;
     nonce: number;
   } | null;
+  /** Clears `findingsTarget` once Findings has applied it, so the
+   *  one-shot deep-link doesn't re-open the drawer on a later remount. */
+  onFindingsTargetConsumed: () => void;
   onOpenFinding: (target: {
     accountId: string;
     scanId: string;
@@ -470,7 +475,12 @@ function AppShell({
     // The legacy Dashboard.tsx still has a findings tab and is
     // still reachable via the "dashboard" route, but the TopNav
     // Findings button now lands on the new page.
-    return <Findings initialTarget={findingsTarget} />;
+    return (
+      <Findings
+        initialTarget={findingsTarget}
+        onTargetConsumed={onFindingsTargetConsumed}
+      />
+    );
   }
   return (
     <Home

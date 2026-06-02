@@ -31,7 +31,7 @@
 // intact so any pre-existing UI surface that still routes to
 // Dashboard.tsx with initialTab="findings" continues to work.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Badge,
@@ -79,6 +79,13 @@ type Props = {
     service: string;
     nonce: number;
   } | null;
+  /** Fired once the deep-link `initialTarget` has been applied (drawer
+   *  opened for it). The parent clears its stored target so the
+   *  one-shot doesn't re-fire — without this, navigating away from
+   *  Findings and back re-mounts this route, the mount effect re-reads
+   *  the still-set target, and the drawer the user had closed pops
+   *  open again. */
+  onTargetConsumed?: () => void;
 };
 
 type SevFilter = "any" | Severity;
@@ -126,7 +133,7 @@ function rankSeverity(s: Severity): number {
   return SEVERITY_ORDER.indexOf(s);
 }
 
-export default function Findings({ initialTarget }: Props) {
+export default function Findings({ initialTarget, onTargetConsumed }: Props) {
   const t = useT();
   const formatError = useIpcError();
   // PR #67: empty-state "Scan now" CTA opens the global scan modal,
@@ -230,8 +237,12 @@ export default function Findings({ initialTarget }: Props) {
     if (findings.some((f) => f.finding_id === pending.findingId)) {
       setSelectedFindingId(pending.findingId);
       pendingTargetRef.current = null;
+      // Tell the parent the deep-link target is spent so it clears its
+      // stored target — otherwise a later remount of this route would
+      // re-open the drawer the user has since closed.
+      onTargetConsumed?.();
     }
-  }, [findings]);
+  }, [findings, onTargetConsumed]);
 
   // 1. Bootstrap: load the account list (used to label scans).
   useEffect(() => {
@@ -348,6 +359,22 @@ export default function Findings({ initialTarget }: Props) {
       cancelled = true;
     };
   }, [findings]);
+
+  // Apply a known issue state for one finding to the row-pill map.
+  // Called when the drawer learns the linked issue's state (on open via
+  // the live GitHub sync, or after the user flips Open/Closed) so the
+  // list row reflects the change immediately rather than after a reload.
+  const handleTicketState = useCallback(
+    (id: string, state: IssueState | null) => {
+      setTicketStates((prev) => {
+        const next = new Map(prev);
+        if (state === null) next.delete(id);
+        else next.set(id, state);
+        return next;
+      });
+    },
+    [],
+  );
 
   // --- Derived state -----------------------------------------------------
 
@@ -654,6 +681,7 @@ export default function Findings({ initialTarget }: Props) {
         findingId={selectedFindingId}
         findings={findings ?? []}
         onClose={() => setSelectedFindingId(null)}
+        onTicketStateChange={handleTicketState}
       />
     </main>
   );
@@ -880,10 +908,12 @@ function FindingDrawer({
   findingId,
   findings,
   onClose,
+  onTicketStateChange,
 }: {
   findingId: string | null;
   findings: Finding[];
   onClose: () => void;
+  onTicketStateChange: (id: string, state: IssueState | null) => void;
 }) {
   const t = useT();
   const selected = findingId
@@ -898,7 +928,14 @@ function FindingDrawer({
       size="lg"
       data-testid="findings-drawer"
       headerAction={
-        findingId ? <FindingGitHubAction findingId={findingId} /> : null
+        findingId ? (
+          <FindingGitHubAction
+            findingId={findingId}
+            onTicketStateChange={(state) =>
+              onTicketStateChange(findingId, state)
+            }
+          />
+        ) : null
       }
     >
       {findingId ? <FindingDetailPanel findingId={findingId} /> : null}
