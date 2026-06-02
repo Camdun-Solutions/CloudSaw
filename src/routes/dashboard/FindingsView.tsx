@@ -570,9 +570,10 @@ export function FindingDetailPanel({ findingId }: { findingId: string | null }) 
   }
 
   if (error) {
-    return (
-      <ErrorRow message={error} code={errorCode ?? "unknown"} onRetry={load} />
-    );
+    // Per-finding detail error: no retry button — retrying the same
+    // failing load just re-fails (the user's "Confirm does nothing"
+    // report). `load` still runs on mount via the effect below.
+    return <ErrorRow message={error} code={errorCode ?? "unknown"} />;
   }
 
   if (!detail || !article || !mapping) {
@@ -1447,7 +1448,9 @@ function ErrorRow({
 }: {
   message: string;
   code: string;
-  onRetry: () => void;
+  /** Optional. When omitted (e.g. a per-finding detail that errors —
+   *  retrying just re-fails), no retry/confirm button is shown. */
+  onRetry?: () => void;
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -1481,13 +1484,15 @@ function ErrorRow({
             ? t("dashboard.findings.detail.copy_diagnostic.copied")
             : t("dashboard.findings.detail.copy_diagnostic")}
         </button>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="text-small text-saw-grey-700 dark:text-saw-grey-300 underline underline-offset-2"
-        >
-          {t("common.confirm")}
-        </button>
+        {onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="text-small text-saw-grey-700 dark:text-saw-grey-300 underline underline-offset-2"
+          >
+            {t("dashboard.findings.detail.retry")}
+          </button>
+        ) : null}
       </div>
     </div>
   );

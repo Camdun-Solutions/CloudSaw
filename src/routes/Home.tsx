@@ -41,7 +41,9 @@ import { useToast } from "@/contexts/ToastContext";
 import { useT } from "@/hooks/useT";
 import { useIpcError } from "@/hooks/useIpcError";
 import {
+  findingTitle,
   ipc,
+  isTerminalScanStatus,
   maskAccountId,
   SEVERITY_ORDER,
   type Account,
@@ -58,6 +60,7 @@ import { AiQuickSetupModal } from "@/routes/dashboard/FindingsView";
 import { ScanRecordSection } from "@/routes/ScanProgress";
 import {
   SCAN_FINISHED_EVENT,
+  SCAN_STARTED_EVENT,
   useScanModal,
 } from "@/contexts/ScanModalContext";
 
@@ -236,12 +239,16 @@ export default function Home({ onOpenSettings, onOpenFinding }: Props) {
     void reload();
   }, [reload]);
 
-  // Refresh when any scan (from anywhere in the app) reaches a
-  // terminal state via the global ScanModalProvider.
+  // Refresh when a scan STARTS in the background (so the running row
+  // shows up immediately) and when any scan reaches a terminal state.
   useEffect(() => {
     const handler = () => void reload();
+    document.addEventListener(SCAN_STARTED_EVENT, handler);
     document.addEventListener(SCAN_FINISHED_EVENT, handler);
-    return () => document.removeEventListener(SCAN_FINISHED_EVENT, handler);
+    return () => {
+      document.removeEventListener(SCAN_STARTED_EVENT, handler);
+      document.removeEventListener(SCAN_FINISHED_EVENT, handler);
+    };
   }, [reload]);
 
   const hasAccounts = accounts !== null && accounts.length > 0;
@@ -1078,7 +1085,7 @@ function TopFindingsCard({
                 <SeverityBadge severity={f.severity} />
                 <div className="flex min-w-0 flex-col">
                   <span className="text-small font-medium text-saw-grey-900 dark:text-saw-beige truncate">
-                    {f.dashboard_name ?? f.rule_key}
+                    {findingTitle(f)}
                   </span>
                   <span className="text-xs text-saw-grey-500 dark:text-saw-grey-400">
                     {f.service}
@@ -1600,6 +1607,22 @@ function GithubConfigureModal({
  *  later if other surfaces want the same mapping. */
 function ScanStatusBadge({ status }: { status: ScanRecord["status"] }) {
   const t = useT();
+  // In-progress (non-terminal) scans get a pulsing "Scanning…" pill so a
+  // backgrounded scan reads as live the moment its row appears.
+  if (!isTerminalScanStatus(status)) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 rounded-card bg-saw-grey-100 dark:bg-saw-grey-800 px-2 py-0.5 text-xs font-medium text-saw-grey-700 dark:text-saw-grey-300"
+        data-testid="scan-status-running"
+      >
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 rounded-full bg-saw-orange motion-safe:animate-pulse"
+        />
+        {t(`scanner.status.${status}`)}
+      </span>
+    );
+  }
   const tone: "success" | "info" | "danger" | "neutral" = (() => {
     switch (status) {
       case "complete":

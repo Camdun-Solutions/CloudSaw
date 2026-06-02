@@ -558,6 +558,7 @@
   "dashboard.findings.detail.copy_diagnostic": "Copy diagnostic info",
   "dashboard.findings.detail.copy_diagnostic.copied": "Copied diagnostic info",
   "dashboard.findings.detail.error": "Couldn't load this finding. Error code: {code}",
+  "dashboard.findings.detail.retry": "Try again",
   "dashboard.findings.other.service": "Other",
   "dashboard.findings.unmatched_label": "Unrecognized finding type",
   "dashboard.status.open": "Ouvert",

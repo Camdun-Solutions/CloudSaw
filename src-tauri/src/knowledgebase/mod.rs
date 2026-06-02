@@ -148,9 +148,18 @@ fn validate_finding_id(id: &str) -> Result<(), KnowledgebaseError> {
     if id.is_empty() || id.len() > 128 {
         return Err(KnowledgebaseError::InvalidInput("finding_id"));
     }
+    // ScoutSuite rule keys legitimately contain UPPERCASE letters and
+    // even spaces — e.g. `ec2-security-group-opens-SSH-port-to-all`,
+    // `ec2-security-group-opens-Oracle DB-port-to-all`. The earlier
+    // lowercase-only grammar rejected those as `invalid_input`, which
+    // made every such finding fail to load its knowledgebase article
+    // (surfaced in the UI as an un-openable finding). Accept ASCII
+    // alphanumerics (any case), `-`, `_`, and spaces, while STILL
+    // rejecting path/separator characters (`/`, `\`, `.`, `:`, …) so the
+    // value can never be used for traversal in a path-based lookup.
     if !id
         .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ')
     {
         return Err(KnowledgebaseError::InvalidInput("finding_id"));
     }
@@ -165,8 +174,14 @@ mod tests {
     fn validate_finding_id_accepts_scoutsuite_grammar() {
         assert!(validate_finding_id("iam-user-no-mfa").is_ok());
         assert!(validate_finding_id("vpc_flow_logs_disabled").is_ok());
+        // Real ScoutSuite rule keys with uppercase and spaces must pass.
+        assert!(validate_finding_id("ec2-security-group-opens-SSH-port-to-all").is_ok());
+        assert!(validate_finding_id("ec2-security-group-opens-Oracle DB-port-to-all").is_ok());
+        // Still reject empties and path/separator characters.
         assert!(validate_finding_id("").is_err());
         assert!(validate_finding_id("iam/path").is_err());
-        assert!(validate_finding_id("IAM-Upper").is_err());
+        assert!(validate_finding_id("iam\\path").is_err());
+        assert!(validate_finding_id("iam.dot").is_err());
+        assert!(validate_finding_id("../escape").is_err());
     }
 }
