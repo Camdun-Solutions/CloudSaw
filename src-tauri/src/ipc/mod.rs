@@ -815,6 +815,32 @@ pub fn github_list_finding_tickets(aws_account_id: String) -> Result<Vec<Finding
     github::list_finding_tickets(&aws_account_id).map_err(AppError::from)
 }
 
+/// Pull the linked GitHub issue's open/closed state into the local cache
+/// (GitHub → CloudSaw). Called when a finding opens so the status dot
+/// reflects external changes. Returns null if the finding has no ticket.
+#[tauri::command]
+pub async fn github_sync_finding_ticket(
+    finding_id: String,
+) -> Result<Option<FindingTicket>, AppError> {
+    tokio::task::spawn_blocking(move || github::sync_finding_ticket(&finding_id))
+        .await
+        .map_err(|e| AppError::Internal(format!("github_sync_finding_ticket spawn: {e}")))?
+        .map_err(AppError::from)
+}
+
+/// Reopen/close the linked GitHub issue (CloudSaw → GitHub) and update
+/// the local cache. `state` is "open" or "closed".
+#[tauri::command]
+pub async fn github_set_finding_ticket_state(
+    finding_id: String,
+    state: String,
+) -> Result<FindingTicket, AppError> {
+    tokio::task::spawn_blocking(move || github::set_finding_ticket_state(&finding_id, &state))
+        .await
+        .map_err(|e| AppError::Internal(format!("github_set_finding_ticket_state spawn: {e}")))?
+        .map_err(AppError::from)
+}
+
 // --- AI Suggestion Layer (Contract 13) -----------------------------------
 //
 // Fully OPT-IN: with no provider key configured, no AI command makes any

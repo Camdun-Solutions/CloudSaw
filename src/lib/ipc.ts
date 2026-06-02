@@ -649,6 +649,8 @@ export type IssueCreated = {
 
 export type BrowserSubmission = { url: string };
 
+export type IssueState = "open" | "closed";
+
 export type FindingTicket = {
   finding_id: string;
   aws_account_id_masked: string;
@@ -656,6 +658,8 @@ export type FindingTicket = {
   issue_number: number;
   issue_url: string;
   created_at: string;
+  /** Cached open/closed state of the linked GitHub issue. */
+  state: IssueState;
 };
 
 // --- AI Suggestion Layer (Contract 13) -----------------------------------
@@ -1470,6 +1474,26 @@ export const ipc = {
   githubListFindingTickets(awsAccountId: string): Promise<FindingTicket[]> {
     return invoke<FindingTicket[]>("github_list_finding_tickets", {
       awsAccountId,
+    });
+  },
+
+  /** Pull the linked GitHub issue's current open/closed state into the
+   *  local cache (GitHub → app). Returns null if there's no ticket. */
+  githubSyncFindingTicket(findingId: string): Promise<FindingTicket | null> {
+    return invoke<FindingTicket | null>("github_sync_finding_ticket", {
+      findingId,
+    });
+  },
+
+  /** Reopen/close the linked GitHub issue (app → GitHub) and update the
+   *  cache. `state` is "open" or "closed". */
+  githubSetFindingTicketState(
+    findingId: string,
+    state: IssueState,
+  ): Promise<FindingTicket> {
+    return invoke<FindingTicket>("github_set_finding_ticket_state", {
+      findingId,
+      state,
     });
   },
 

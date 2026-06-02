@@ -406,6 +406,39 @@ pub fn list_finding_tickets(aws_account_id: &str) -> Result<Vec<FindingTicket>, 
     storage::list_tickets_for_account(aws_account_id, 200)
 }
 
+/// Pull the linked GitHub issue's current open/closed state and refresh
+/// the local cache so the UI status dot reflects external changes.
+/// Returns the refreshed ticket, or `None` if the finding has no ticket
+/// (nothing to sync).
+pub fn sync_finding_ticket(finding_id: &str) -> Result<Option<FindingTicket>, GithubError> {
+    let Some(ticket) = storage::get_finding_ticket(finding_id)? else {
+        return Ok(None);
+    };
+    let live = client::get_issue_state(&ticket.repo, ticket.issue_number)?;
+    storage::update_ticket_state(finding_id, &live)?;
+    storage::get_finding_ticket(finding_id)
+}
+
+/// Push a status change to the linked GitHub issue (reopen / close) and
+/// update the local cache. Errors if the finding has no ticket. `state`
+/// is normalized to exactly "open" or "closed".
+pub fn set_finding_ticket_state(
+    finding_id: &str,
+    state: &str,
+) -> Result<FindingTicket, GithubError> {
+    let normalized = if state.eq_ignore_ascii_case("closed") {
+        "closed"
+    } else {
+        "open"
+    };
+    let ticket = storage::get_finding_ticket(finding_id)?
+        .ok_or(GithubError::InvalidInput("finding_id"))?;
+    let live = client::set_issue_state(&ticket.repo, ticket.issue_number, normalized)?;
+    storage::update_ticket_state(finding_id, &live)?;
+    storage::get_finding_ticket(finding_id)?
+        .ok_or_else(|| GithubError::Db("ticket lost after state update".into()))
+}
+
 fn is_valid_account_id(id: &str) -> bool {
     id.len() == 12 && id.chars().all(|c| c.is_ascii_digit())
 }

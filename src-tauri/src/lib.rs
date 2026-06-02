@@ -158,6 +158,8 @@ pub fn run() {
             ipc::github_list_assignees,
             ipc::github_get_finding_ticket,
             ipc::github_list_finding_tickets,
+            ipc::github_sync_finding_ticket,
+            ipc::github_set_finding_ticket_state,
             ipc::ai_get_settings,
             ipc::ai_list_providers,
             ipc::ai_add_provider,

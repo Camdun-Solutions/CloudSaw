@@ -217,6 +217,93 @@ struct AssigneeUser {
     login: String,
 }
 
+#[derive(serde::Deserialize)]
+struct IssueStateResponse {
+    state: String,
+}
+
+fn build_blocking_client() -> Result<reqwest::blocking::Client, GithubError> {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .user_agent(concat!("CloudSaw/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|_| GithubError::Network)
+}
+
+/// Shared success/error handling for the issue-state GET/PATCH calls.
+/// On 2xx returns the issue's `state` ("open"/"closed"); otherwise maps
+/// through the same typed-error pipeline issue creation uses.
+fn finish_issue_state(resp: reqwest::blocking::Response) -> Result<String, GithubError> {
+    let status = resp.status();
+    if status.is_success() {
+        let body: IssueStateResponse = resp
+            .json()
+            .map_err(|_| GithubError::Server(status.as_u16()))?;
+        return Ok(body.state);
+    }
+    let status_code = status.as_u16();
+    let is_rate_limit = resp
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|n| n == 0)
+        .unwrap_or(false);
+    let body_bytes = resp.bytes().map(|b| b.to_vec()).unwrap_or_default();
+    Err(map_github_error_response(status_code, is_rate_limit, body_bytes))
+}
+
+/// GET an issue's current open/closed state. Used to pull GitHub →
+/// CloudSaw on finding open so the cached status stays in sync.
+pub fn get_issue_state(repo: &RepoSelection, issue_number: u32) -> Result<String, GithubError> {
+    let token = pat::get()?.ok_or(GithubError::NoToken)?;
+    let client = build_blocking_client()?;
+    let url = format!(
+        "{base}/repos/{owner}/{name}/issues/{number}",
+        base = API_BASE,
+        owner = repo.owner,
+        name = repo.name,
+        number = issue_number,
+    );
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(token.as_str())
+        .send()
+        .map_err(|_| GithubError::Network)?;
+    finish_issue_state(resp)
+}
+
+/// PATCH an issue's state to "open" or "closed" (reopen / close). Used
+/// to push a CloudSaw status change to GitHub. Returns the resulting
+/// state as GitHub reports it.
+pub fn set_issue_state(
+    repo: &RepoSelection,
+    issue_number: u32,
+    state: &str,
+) -> Result<String, GithubError> {
+    let token = pat::get()?.ok_or(GithubError::NoToken)?;
+    let client = build_blocking_client()?;
+    let url = format!(
+        "{base}/repos/{owner}/{name}/issues/{number}",
+        base = API_BASE,
+        owner = repo.owner,
+        name = repo.name,
+        number = issue_number,
+    );
+    let resp = client
+        .patch(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .bearer_auth(token.as_str())
+        .json(&serde_json::json!({ "state": state }))
+        .send()
+        .map_err(|_| GithubError::Network)?;
+    finish_issue_state(resp)
+}
+
 /// PR #87 — Consume a non-2xx GitHub response and surface the
 /// literal `message` field GitHub returned. Falls back to the
 /// status-only mapping (TokenInvalid / RateLimited / Server) when

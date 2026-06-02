@@ -109,7 +109,7 @@ pub fn get_finding_ticket(finding_id: &str) -> Result<Option<FindingTicket>, Git
     let row = conn
         .query_row(
             "SELECT finding_id, aws_account_id, repo_owner, repo_name,
-                    issue_number, issue_url, created_at
+                    issue_number, issue_url, created_at, state
                FROM finding_tickets
               WHERE finding_id = ?1",
             params![finding_id],
@@ -130,7 +130,7 @@ pub fn list_tickets_for_account(
     let bounded = limit.clamp(1, 500);
     let mut stmt = conn.prepare(
         "SELECT finding_id, aws_account_id, repo_owner, repo_name,
-                issue_number, issue_url, created_at
+                issue_number, issue_url, created_at, state
            FROM finding_tickets
           WHERE aws_account_id = ?1
           ORDER BY created_at DESC
@@ -188,6 +188,7 @@ fn row_to_ticket(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<FindingTick
     let issue_number: i64 = row.get(4)?;
     let issue_url: String = row.get(5)?;
     let created_at_raw: String = row.get(6)?;
+    let state: String = row.get(7)?;
 
     let created_at: DateTime<Utc> = match DateTime::parse_from_rfc3339(&created_at_raw) {
         Ok(dt) => dt.with_timezone(&Utc),
@@ -204,7 +205,33 @@ fn row_to_ticket(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<FindingTick
         issue_number: issue_number as u32,
         issue_url,
         created_at,
+        state: normalize_state(&state),
     }))
+}
+
+/// Normalize a stored/GitHub issue state to exactly "open" or "closed".
+/// GitHub only ever returns those two values for issues; anything
+/// unexpected is treated as "open" so the UI never shows a blank dot.
+pub fn normalize_state(s: &str) -> String {
+    if s.eq_ignore_ascii_case("closed") {
+        "closed".to_string()
+    } else {
+        "open".to_string()
+    }
+}
+
+/// Update the cached open/closed state of a finding's ticket. No-op (Ok)
+/// if the finding has no ticket row.
+pub fn update_ticket_state(finding_id: &str, state: &str) -> Result<(), GithubError> {
+    if !is_valid_finding_id(finding_id) {
+        return Err(GithubError::InvalidInput("finding_id"));
+    }
+    let conn = open()?;
+    conn.execute(
+        "UPDATE finding_tickets SET state = ?2 WHERE finding_id = ?1",
+        params![finding_id, normalize_state(state)],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

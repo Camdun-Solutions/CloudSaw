@@ -39,6 +39,7 @@ import {
   Drawer,
   EmptyState,
   FindingGitHubAction,
+  FindingStatus,
   Logo,
   Select,
   SeverityBadge,
@@ -53,7 +54,8 @@ import {
   SEVERITY_ORDER,
   type Account,
   type Finding,
-  type FindingStatus,
+  type FindingStatus as FindingStatusValue,
+  type IssueState,
   type ScanRecord,
   type Severity,
 } from "@/lib/ipc";
@@ -80,7 +82,7 @@ type Props = {
 };
 
 type SevFilter = "any" | Severity;
-type StatusFilter = "any" | FindingStatus;
+type StatusFilter = "any" | FindingStatusValue;
 
 /** Border color for the severity-coded finding-row left edge.
  *  Resolved findings win regardless of severity — they get the
@@ -95,7 +97,7 @@ type StatusFilter = "any" | FindingStatus;
  *  so low + informational rows came out with no visible border.
  *  Inline style sidesteps purging entirely. The hex values mirror
  *  the saw-* tokens in tailwind.config.ts. */
-function severityBorderColor(sev: Severity, status: FindingStatus): string {
+function severityBorderColor(sev: Severity, status: FindingStatusValue): string {
   if (status === "resolved") return "#22A06B"; // saw-green
   switch (sev) {
     case "critical":
@@ -141,6 +143,13 @@ export default function Findings({ initialTarget }: Props) {
 
   // Findings + filter state.
   const [findings, setFindings] = useState<Finding[] | null>(null);
+  // GitHub issue status per finding (cached open/closed), keyed by
+  // finding_id — drives the status dot on each row. `githubConfigured`
+  // tunes the grey "Open" tooltip (configure vs create-issue).
+  const [ticketStates, setTicketStates] = useState<Map<string, IssueState>>(
+    new Map(),
+  );
+  const [githubConfigured, setGithubConfigured] = useState(false);
   const [sev, setSev] = useState<SevFilter>("any");
   const [service, setService] = useState<string>("any");
   const [status, setStatus] = useState<StatusFilter>("any");
@@ -309,6 +318,36 @@ export default function Findings({ initialTarget }: Props) {
       cancelled = true;
     };
   }, [scanId, formatError]);
+
+  // Load the GitHub issue status for the loaded findings' account in one
+  // batch (the scan belongs to a single account). Refreshed whenever the
+  // findings set changes.
+  useEffect(() => {
+    if (!findings || findings.length === 0) {
+      setTicketStates(new Map());
+      return;
+    }
+    const account = findings[0].aws_account_id;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [gh, tickets] = await Promise.all([
+          ipc.githubGetSettings(),
+          ipc.githubListFindingTickets(account),
+        ]);
+        if (cancelled) return;
+        setGithubConfigured(!!gh.findings_repo);
+        const m = new Map<string, IssueState>();
+        tickets.forEach((tk) => m.set(tk.finding_id, tk.state));
+        setTicketStates(m);
+      } catch {
+        // Non-fatal — the dots just fall back to grey "Open".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [findings]);
 
   // --- Derived state -----------------------------------------------------
 
@@ -595,6 +634,8 @@ export default function Findings({ initialTarget }: Props) {
                       }
                       selectedFindingId={selectedFindingId}
                       onSelectFinding={setSelectedFindingId}
+                      ticketStates={ticketStates}
+                      githubConfigured={githubConfigured}
                     />
                   ))
                 )}
@@ -642,6 +683,8 @@ function ServiceGroup({
   openByDefault,
   selectedFindingId,
   onSelectFinding,
+  ticketStates,
+  githubConfigured,
 }: {
   service: string;
   worst: Severity;
@@ -649,6 +692,8 @@ function ServiceGroup({
   openByDefault: boolean;
   selectedFindingId: string | null;
   onSelectFinding: (id: string) => void;
+  ticketStates: Map<string, IssueState>;
+  githubConfigured: boolean;
 }) {
   const t = useT();
 
@@ -748,6 +793,8 @@ function ServiceGroup({
             finding={f}
             selected={f.finding_id === selectedFindingId}
             onSelect={() => onSelectFinding(f.finding_id)}
+            issueState={ticketStates.get(f.finding_id) ?? null}
+            githubConfigured={githubConfigured}
           />
         ))}
       </ul>
@@ -759,10 +806,14 @@ function FindingRow({
   finding,
   selected,
   onSelect,
+  issueState,
+  githubConfigured,
 }: {
   finding: Finding;
   selected: boolean;
   onSelect: () => void;
+  issueState: IssueState | null;
+  githubConfigured: boolean;
 }) {
   const t = useT();
   // PR #88 — The severity-coded left border used to paint on every
@@ -815,9 +866,7 @@ function FindingRow({
             {t("findings.row.affected_label")}
           </span>
         </div>
-        <Badge tone={finding.status === "resolved" ? "success" : "neutral"}>
-          {t(`dashboard.status.${finding.status}`)}
-        </Badge>
+        <FindingStatus state={issueState} configured={githubConfigured} />
       </button>
     </li>
   );

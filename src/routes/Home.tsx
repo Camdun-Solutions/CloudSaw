@@ -29,6 +29,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  FindingStatus,
   LineChart,
   Logo,
   MeatballMenu,
@@ -51,6 +52,7 @@ import {
   type Finding,
   type GeneralSettings,
   type GithubSettings,
+  type IssueState,
   type ProviderRecord,
   type ScanRecord,
   type ScanSeverityHistory,
@@ -1029,6 +1031,37 @@ function TopFindingsCard({
   }) => void;
 }) {
   const t = useT();
+  // GitHub issue status per top finding (for the status pills).
+  const [ticketStates, setTicketStates] = useState<Map<string, IssueState>>(
+    new Map(),
+  );
+  const [githubConfigured, setGithubConfigured] = useState(false);
+  useEffect(() => {
+    if (!latestScan || !findings || findings.length === 0) {
+      setTicketStates(new Map());
+      return;
+    }
+    const account = latestScan.aws_account_id;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [gh, tickets] = await Promise.all([
+          ipc.githubGetSettings(),
+          ipc.githubListFindingTickets(account),
+        ]);
+        if (cancelled) return;
+        setGithubConfigured(!!gh.findings_repo);
+        const m = new Map<string, IssueState>();
+        tickets.forEach((tk) => m.set(tk.finding_id, tk.state));
+        setTicketStates(m);
+      } catch {
+        // Non-fatal — pills fall back to grey "Open".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [latestScan, findings]);
 
   return (
     <div
@@ -1103,6 +1136,12 @@ function TopFindingsCard({
                       {f.description}
                     </span>
                   ) : null}
+                </div>
+                <div className="ml-auto shrink-0 pl-2">
+                  <FindingStatus
+                    state={ticketStates.get(f.finding_id) ?? null}
+                    configured={githubConfigured}
+                  />
                 </div>
               </button>
             </li>
