@@ -431,8 +431,8 @@ pub fn set_finding_ticket_state(
     } else {
         "open"
     };
-    let ticket = storage::get_finding_ticket(finding_id)?
-        .ok_or(GithubError::InvalidInput("finding_id"))?;
+    let ticket =
+        storage::get_finding_ticket(finding_id)?.ok_or(GithubError::InvalidInput("finding_id"))?;
     let live = client::set_issue_state(&ticket.repo, ticket.issue_number, normalized)?;
     storage::update_ticket_state(finding_id, &live)?;
     storage::get_finding_ticket(finding_id)?

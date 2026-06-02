@@ -251,7 +251,11 @@ fn finish_issue_state(resp: reqwest::blocking::Response) -> Result<String, Githu
         .map(|n| n == 0)
         .unwrap_or(false);
     let body_bytes = resp.bytes().map(|b| b.to_vec()).unwrap_or_default();
-    Err(map_github_error_response(status_code, is_rate_limit, body_bytes))
+    Err(map_github_error_response(
+        status_code,
+        is_rate_limit,
+        body_bytes,
+    ))
 }
 
 /// GET an issue's current open/closed state. Used to pull GitHub →
