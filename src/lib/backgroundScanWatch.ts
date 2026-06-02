@@ -29,6 +29,12 @@ import {
  *  call sites keep working. */
 export const SCAN_FINISHED_EVENT = "cloudsaw:scan-finished";
 
+/** Dispatched the moment a scan is handed to the background watcher
+ *  (the user clicked "Continue in background"). Surfaces that list
+ *  scans — the Dashboard scan history — listen for this so the running
+ *  scan row appears immediately instead of only after it finishes. */
+export const SCAN_STARTED_EVENT = "cloudsaw:scan-started";
+
 /** Detail payload carried by SCAN_FINISHED_EVENT. `status` lets listeners
  *  (e.g. the desktop-notification handler in App.tsx) tailor their
  *  response to success vs failure. Optional on read because legacy
@@ -64,6 +70,10 @@ export function finalizeScan(record: ScanRecord): void {
 export function watchScanInBackground(scanId: string): void {
   if (watching.has(scanId) || finalized.has(scanId)) return;
   watching.add(scanId);
+
+  // Tell scan-history surfaces to refresh NOW so the still-running scan
+  // shows up immediately rather than after it completes.
+  document.dispatchEvent(new CustomEvent(SCAN_STARTED_EVENT));
 
   const poll = async () => {
     // Another path may have finalized this scan in the meantime.

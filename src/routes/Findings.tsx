@@ -132,9 +132,10 @@ export default function Findings({ initialTarget }: Props) {
   // role are configured (PR #63).
   const scanModal = useScanModal();
 
-  // Account selection + scan selection.
+  // Scan selection. Per the 2026-06 batch the Account filter is gone —
+  // the Scan dropdown now spans ALL accounts and each entry names the
+  // account it ran for. `accounts` is still loaded to label scans.
   const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [accountId, setAccountId] = useState<string | null>(null);
   const [scans, setScans] = useState<ScanRecord[] | null>(null);
   const [scanId, setScanId] = useState<string | null>(null);
 
@@ -189,7 +190,6 @@ export default function Findings({ initialTarget }: Props) {
       findingId: initialTarget.findingId,
       nonce: initialTarget.nonce,
     };
-    setAccountId(initialTarget.accountId);
     setTargetService(initialTarget.service);
     // Reset any filters so the row isn't hidden by a stale severity /
     // service filter the user left set.
@@ -224,19 +224,13 @@ export default function Findings({ initialTarget }: Props) {
     }
   }, [findings]);
 
-  // 1. Bootstrap: load accounts + auto-pick active (or first).
+  // 1. Bootstrap: load the account list (used to label scans).
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [list, active] = await Promise.all([
-          ipc.accountsList(),
-          ipc.accountsGetActive(),
-        ]);
-        if (cancelled) return;
-        setAccounts(list);
-        const pick = active ?? list[0]?.aws_account_id ?? null;
-        setAccountId(pick);
+        const list = await ipc.accountsList();
+        if (!cancelled) setAccounts(list);
       } catch (err) {
         if (!cancelled) setError(formatError(err));
       }
@@ -246,10 +240,13 @@ export default function Findings({ initialTarget }: Props) {
     };
   }, [formatError]);
 
-  // 2. When the account changes, load its scans and auto-pick
-  //    the latest one. Resets findings/expansion in the process.
+  // 2. Once accounts load, fetch recent scans across ALL of them,
+  //    merge newest-first, and auto-pick the latest terminal scan with
+  //    output. The Account filter is gone — the Scan dropdown spans
+  //    accounts and names each one.
   useEffect(() => {
-    if (!accountId) {
+    if (!accounts) return;
+    if (accounts.length === 0) {
       setScans([]);
       setScanId(null);
       return;
@@ -261,24 +258,24 @@ export default function Findings({ initialTarget }: Props) {
     setSelectedFindingId(null);
     (async () => {
       try {
-        const list = await ipc.scannerListRecent(accountId, 20);
+        const perAccount = await Promise.all(
+          accounts.map((a) => ipc.scannerListRecent(a.aws_account_id, 20)),
+        );
         if (cancelled) return;
-        // Sort newest first; pick the most recent terminal scan
-        // with output as the default.
-        const sorted = [...list].sort((a, b) => {
+        const merged = perAccount.flat().sort((a, b) => {
           return (
             new Date(b.started_at).getTime() -
             new Date(a.started_at).getTime()
           );
         });
-        setScans(sorted);
-        const latest = sorted.find(
+        setScans(merged);
+        const latest = merged.find(
           (s) =>
             (s.status === "complete" ||
               s.status === "complete_with_warnings") &&
             s.raw_output_path !== null,
         );
-        setScanId(latest?.scan_id ?? sorted[0]?.scan_id ?? null);
+        setScanId(latest?.scan_id ?? merged[0]?.scan_id ?? null);
       } catch (err) {
         if (!cancelled) setError(formatError(err));
       }
@@ -286,7 +283,7 @@ export default function Findings({ initialTarget }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [accountId, formatError]);
+  }, [accounts, formatError]);
 
   // 3. When scan changes, fetch its findings.
   useEffect(() => {
@@ -398,15 +395,25 @@ export default function Findings({ initialTarget }: Props) {
     { value: "resolved", label: t("dashboard.status.resolved") },
   ];
 
-  const accountOptions = (accounts ?? []).map((a) => ({
-    value: a.aws_account_id,
-    label: `${a.label} (${maskAccountId(a.aws_account_id)})`,
-  }));
+  // Scan options span every account; each entry leads with the account
+  // name + masked id (last 4 of the account number), then the scan
+  // time, then its completion status.
+  const accountById = useMemo(() => {
+    const m = new Map<string, Account>();
+    (accounts ?? []).forEach((a) => m.set(a.aws_account_id, a));
+    return m;
+  }, [accounts]);
 
-  const scanOptions = (scans ?? []).map((s) => ({
-    value: s.scan_id,
-    label: `${formatScanTimestamp(s.started_at)} · ${s.status}`,
-  }));
+  const scanOptions = (scans ?? []).map((s) => {
+    const acct = accountById.get(s.aws_account_id);
+    const name = acct?.label ?? maskAccountId(s.aws_account_id);
+    return {
+      value: s.scan_id,
+      label: `${name} (${maskAccountId(s.aws_account_id)}) · ${formatScanTimestamp(
+        s.started_at,
+      )} · ${t(`scanner.status.${s.status}`)}`,
+    };
+  });
 
   // --- Render ------------------------------------------------------------
 
@@ -485,17 +492,21 @@ export default function Findings({ initialTarget }: Props) {
 
           return (
             <>
-              {/* Account + scan pickers. Side-by-side so the user
-                  can sweep across accounts and scans without
-                  touching their finger to the scroll wheel. */}
+              {/* Search (top-left-most field) + Scan picker. The Scan
+                  dropdown now spans all accounts and names each one, so
+                  the separate Account filter was removed. */}
               <div className="grid gap-3 lg:grid-cols-2">
-                <Select<string>
-                  label={t("findings.account_label")}
-                  value={accountId ?? ""}
-                  options={accountOptions}
-                  onChange={(v) => setAccountId(v || null)}
-                  data-testid="findings-account-select"
-                />
+                <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
+                  <span>{t("findings.filter.search")}</span>
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t("findings.filter.search_placeholder")}
+                    className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
+                    data-testid="findings-filter-search"
+                  />
+                </label>
                 <Select<string>
                   label={t("findings.scan_label")}
                   value={scanId ?? ""}
@@ -505,8 +516,8 @@ export default function Findings({ initialTarget }: Props) {
                 />
               </div>
 
-              {/* Filter bar — severity / service / status / search. */}
-              <div className="mt-4 grid gap-3 lg:grid-cols-4">
+              {/* Severity / service / status filters. */}
+              <div className="mt-4 grid gap-3 lg:grid-cols-3">
                 <Select<SevFilter>
                   label={t("dashboard.findings.filter.severity")}
                   value={sev}
@@ -528,17 +539,6 @@ export default function Findings({ initialTarget }: Props) {
                   onChange={setStatus}
                   data-testid="findings-filter-status"
                 />
-                <label className="flex flex-col gap-1 text-small text-saw-grey-700 dark:text-saw-grey-300">
-                  <span>{t("findings.filter.search")}</span>
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder={t("findings.filter.search_placeholder")}
-                    className="rounded-card border border-saw-grey-200 dark:border-saw-grey-700 bg-saw-white dark:bg-saw-grey-dark px-3 py-1.5 text-body text-saw-grey-900 dark:text-saw-beige"
-                    data-testid="findings-filter-search"
-                  />
-                </label>
               </div>
 
               {error ? (

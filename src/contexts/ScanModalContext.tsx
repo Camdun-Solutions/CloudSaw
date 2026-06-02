@@ -81,7 +81,11 @@ export function useScanModal(): ScanModalContextValue {
  *  `@/lib/backgroundScanWatch` so they work without the React context —
  *  the background watcher (post-"Continue in background") fires the same
  *  event. Re-exported here so existing import sites keep working. */
-export { SCAN_FINISHED_EVENT, type ScanFinishedDetail } from "@/lib/backgroundScanWatch";
+export {
+  SCAN_FINISHED_EVENT,
+  SCAN_STARTED_EVENT,
+  type ScanFinishedDetail,
+} from "@/lib/backgroundScanWatch";
 
 type ProviderState = {
   open: boolean;
